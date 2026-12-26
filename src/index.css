@@ -1,0 +1,224 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme inline {
+  --font-display: "Bricolage Grotesque", "DM Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-panel: var(--panel);
+  --color-elevated: var(--elevated);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
+  --color-brand: var(--brand);
+  --color-brand-hover: var(--brand-hover);
+  --color-brand-foreground: var(--brand-foreground);
+  --color-sun: var(--sun);
+  --color-stage: var(--stage);
+  --color-stage-dot: var(--stage-dot);
+  --color-selection: var(--selection);
+  --color-timeline: var(--timeline);
+  --color-danger: var(--danger);
+  --color-success: var(--success);
+}
+
+:root {
+  color-scheme: light;
+  --background: #f6f4ef;
+  --foreground: #1b1a22;
+  --card: #ffffff;
+  --card-foreground: #1b1a22;
+  --panel: #fcfbf8;
+  --elevated: #f0ede6;
+  --muted: #ebe7de;
+  --muted-foreground: #5e5c66;
+  --border: rgba(27, 26, 34, 0.1);
+  --border-strong: rgba(27, 26, 34, 0.2);
+  --brand: #e8452c;
+  --brand-hover: #d33a22;
+  --brand-foreground: #ffffff;
+  --sun: #eab024;
+  --stage: #eae6de;
+  --stage-dot: rgba(27, 26, 34, 0.14);
+  --selection: #2563eb;
+  --timeline: #f2efe9;
+  --danger: #dc2626;
+  --success: #16a34a;
+  --shadow-artboard: 0 2px 6px rgba(27, 26, 34, 0.08), 0 24px 60px -20px rgba(27, 26, 34, 0.28);
+}
+
+.dark {
+  color-scheme: dark;
+  --background: #121318;
+  --foreground: #f4f4f7;
+  --card: #1a1c23;
+  --card-foreground: #f4f4f7;
+  --panel: #171920;
+  --elevated: #232630;
+  --muted: #232630;
+  --muted-foreground: #9b9fae;
+  --border: rgba(255, 255, 255, 0.09);
+  --border-strong: rgba(255, 255, 255, 0.18);
+  --brand: #ef5238;
+  --brand-hover: #f4664d;
+  --brand-foreground: #ffffff;
+  --sun: #f2b632;
+  --stage: #0d0e12;
+  --stage-dot: rgba(255, 255, 255, 0.09);
+  --selection: #3b82f6;
+  --timeline: #14161c;
+  --danger: #ef4444;
+  --success: #22c55e;
+  --shadow-artboard: 0 2px 10px rgba(0, 0, 0, 0.45), 0 28px 70px -20px rgba(0, 0, 0, 0.8);
+}
+
+@layer base {
+  * {
+    border-color: var(--border);
+  }
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+  }
+  body {
+    background-color: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    overflow: hidden;
+  }
+  h1,
+  h2,
+  h3 {
+    font-family: var(--font-display);
+    letter-spacing: -0.02em;
+  }
+}
+
+.stage-grid {
+  background-color: var(--stage);
+  background-image: radial-gradient(var(--stage-dot) 1px, transparent 1px);
+  background-size: 22px 22px;
+}
+
+.artboard-shadow {
+  box-shadow: var(--shadow-artboard);
+}
+
+.checkerboard {
+  background-color: #d6d6d6;
+  background-image:
+    linear-gradient(45deg, #efefef 25%, transparent 25%),
+    linear-gradient(-45deg, #efefef 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #efefef 75%),
+    linear-gradient(-45deg, transparent 75%, #efefef 75%);
+  background-size: 16px 16px;
+  background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+}
+
+.dark .checkerboard {
+  background-color: #1f222a;
+  background-image:
+    linear-gradient(45deg, #2d313d 25%, transparent 25%),
+    linear-gradient(-45deg, #2d313d 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #2d313d 75%),
+    linear-gradient(-45deg, transparent 75%, #2d313d 75%);
+}
+
+/* Slim custom scrollbars */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--muted-foreground);
+}
+
+/* Refined range input */
+input[type="range"].studio-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--border-strong);
+  outline: none;
+}
+input[type="range"].studio-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  background: var(--brand);
+  cursor: pointer;
+  border: 2px solid var(--card);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+}
+input[type="range"].studio-slider::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  background: var(--brand);
+  cursor: pointer;
+  border: 2px solid var(--card);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+}
+
+/* Video FX GPU-composited animations */
+@keyframes spark-rec-blink {
+  0%, 49% { opacity: 1; }
+  50%, 100% { opacity: 0.25; }
+}
+@keyframes spark-leak {
+  0% { transform: translateX(-28%) scale(1.05); opacity: 0.22; }
+  50% { transform: translateX(18%) scale(1.18); opacity: 0.42; }
+  100% { transform: translateX(-28%) scale(1.05); opacity: 0.22; }
+}
+@keyframes spark-glitch {
+  0%, 88%, 100% { transform: translate(0, 0); opacity: 0; }
+  90% { transform: translate(-6px, 2px); opacity: 0.36; }
+  93% { transform: translate(7px, -2px); opacity: 0.28; }
+  96% { transform: translate(-3px, -1px); opacity: 0.18; }
+}
+@keyframes spark-pulse {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.035); }
+}
+@keyframes spark-grain {
+  0%, 100% { transform: translate(0, 0); }
+  25% { transform: translate(-2%, 1.5%); }
+  50% { transform: translate(1.5%, -2%); }
+  75% { transform: translate(-1%, -1%); }
+}
+
+.fx-rec-blink {
+  animation: spark-rec-blink 1.1s steps(1, end) infinite;
+}
+.fx-light-leak {
+  animation: spark-leak 5.2s ease-in-out infinite;
+}
+.fx-glitch-bar {
+  animation: spark-glitch 2.8s ease-in-out infinite;
+}
+.fx-scene-pulse {
+  animation: spark-pulse 1.8s ease-in-out infinite;
+}
+.fx-grain-shift {
+  animation: spark-grain 0.32s steps(2, end) infinite;
+}
+

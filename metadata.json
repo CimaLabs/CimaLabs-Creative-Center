@@ -1,0 +1,6 @@
+{
+  "name": "Spark Studio",
+  "description": "Estudio creativo local tipo Canva y CapCut para diseñar imágenes, portadas de blog, carruseles y videos cortos con línea de tiempo multipista, filtros y exportación WebP/PNG/WebM.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
