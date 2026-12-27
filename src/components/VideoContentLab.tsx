@@ -185,9 +185,7 @@ export function VideoContentLab({
   const [referenceName, setReferenceName] = useState<string>("");
   const [pickerOpen, setPickerOpen] = useState(false);
   const [modelModalOpen, setModelModalOpen] = useState(false);
-  const [canvasTab, setCanvasTab] = useState<"monitor" | "explore">(() =>
-    loadVideoLabJobs().length > 0 ? "monitor" : "explore"
-  );
+  const [canvasTab, setCanvasTab] = useState<"monitor" | "explore">("monitor");
 
   const [jobs, setJobs] = useState<ContentLabVideoJob[]>(() => loadVideoLabJobs());
   const [activeJobId, setActiveJobId] = useState<string>(() => loadVideoLabJobs()[0]?.id || "");
@@ -215,6 +213,13 @@ export function VideoContentLab({
       setPlaying(false);
     }
   }, [activeJob?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Sync live output preview aspect when user changes format before/without locking a job
+  useEffect(() => {
+    if (!activeJob) {
+      setPreviewAspect(aspect);
+    }
+  }, [aspect, activeJob]);
 
   // Auto-advance storyboard preview
   useEffect(() => {
@@ -488,435 +493,578 @@ export function VideoContentLab({
         </div>
       </div>
 
-      {/* Main Split Workspace: Director Controls (Left) + Monitor & Blueprint (Right) */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[380px_1fr]">
-        {/* Left Director Rail */}
+      {/* Main Split Workspace: All Functions (Left) + Output Canvas (Right) */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[360px_1fr] lg:items-start">
+        {/* Left Director Rail — sticky scrollable panel with pinned Generate action */}
         <form
           onSubmit={handleGenerate}
-          className="flex flex-col gap-4 rounded-xl border border-border bg-card p-4"
+          className="flex flex-col overflow-hidden rounded-xl border border-border bg-card lg:sticky lg:top-4 lg:max-h-[calc(100vh-110px)]"
         >
-          {/* Aspect Ratio Switcher */}
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-foreground">Formato de video</span>
-              <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
-                {ASPECT_DIMENSIONS[aspect].width}×{ASPECT_DIMENSIONS[aspect].height}
-              </span>
-            </div>
-            <div className="grid grid-cols-3 gap-1.5">
-              {(["9:16", "1:1", "16:9"] as const).map((fmt) => {
-                const active = aspect === fmt;
-                return (
-                  <button
-                    key={fmt}
-                    type="button"
-                    onClick={() => setAspect(fmt)}
-                    className={`flex flex-col items-center gap-1.5 rounded-lg border px-2 py-2.5 text-center transition-colors ${
-                      active
-                        ? "border-brand bg-brand/10 text-foreground"
-                        : "border-border bg-elevated/60 text-muted-foreground hover:text-foreground"
-                    }`}
-                  >
-                    <span
-                      className={`block rounded-[3px] border-2 ${
-                        active ? "border-brand bg-brand/20" : "border-current opacity-60"
-                      } ${fmt === "9:16" ? "h-5 w-3" : fmt === "1:1" ? "h-4 w-4" : "h-3 w-5"}`}
-                    />
-                    <span className="text-[11px] font-semibold leading-none whitespace-nowrap">
-                      {fmt === "9:16" ? "Vertical" : fmt === "1:1" ? "Cuadrado" : "Horizontal"}
-                    </span>
-                    <span className="font-mono text-[10px] leading-none opacity-75">{fmt}</span>
-                  </button>
-                );
-              })}
-            </div>
+          <div className="flex items-center justify-between border-b border-border px-4 py-2.5">
+            <span className="text-xs font-bold text-foreground">Controles de creación</span>
+            <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
+              {ASPECT_DIMENSIONS[aspect].width}×{ASPECT_DIMENSIONS[aspect].height}
+            </span>
           </div>
 
-          {/* Prompt */}
-          <label className="block space-y-1.5">
-            <span className="text-xs font-semibold text-foreground">Guión o escena</span>
-            <textarea
-              rows={3}
-              value={prompt}
-              onChange={(e) => setPrompt(e.target.value)}
-              placeholder="Ej: Comercial rápido de audífonos inalámbricos negros sobre mesa de concreto, gotas de agua en cámara lenta, cierre con precio flash y garantía…"
-              className="w-full resize-none rounded-lg border border-border bg-elevated/70 p-3 text-xs leading-relaxed text-foreground placeholder:text-muted-foreground/70 outline-none focus:border-brand"
-            />
-          </label>
+          <div className="flex flex-col gap-4 overflow-y-auto p-4">
+            {/* 1. Aspect Ratio Switcher */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-foreground">Formato</span>
+                <span className="text-[11px] text-muted-foreground">
+                  {aspect === "9:16" ? "Reels / TikTok" : aspect === "1:1" ? "Feed cuadrado" : "YouTube / Web"}
+                </span>
+              </div>
+              <div className="grid grid-cols-3 gap-1.5">
+                {(["9:16", "1:1", "16:9"] as const).map((fmt) => {
+                  const active = aspect === fmt;
+                  return (
+                    <button
+                      key={fmt}
+                      type="button"
+                      onClick={() => {
+                        setAspect(fmt);
+                        setPreviewAspect(fmt);
+                      }}
+                      className={`flex flex-col items-center gap-1 rounded-lg border px-2 py-2 text-center transition-colors ${
+                        active
+                          ? "border-brand bg-brand/10 text-foreground"
+                          : "border-border bg-elevated/60 text-muted-foreground hover:text-foreground"
+                      }`}
+                    >
+                      <span
+                        className={`block rounded-[3px] border-2 ${
+                          active ? "border-brand bg-brand/20" : "border-current opacity-60"
+                        } ${fmt === "9:16" ? "h-4.5 w-2.5" : fmt === "1:1" ? "h-3.5 w-3.5" : "h-2.5 w-4.5"}`}
+                      />
+                      <span className="font-mono text-[10px] font-semibold leading-none whitespace-nowrap">
+                        {fmt}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
 
-          {/* Reference Image / Model */}
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-foreground">
-                Fotograma / modelo de referencia
-              </span>
-              {referenceSrc && (
+            {/* 2. Prompt / Script */}
+            <label className="block space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-foreground">Guión o escena</span>
                 <button
                   type="button"
                   onClick={() => {
-                    setReferenceSrc("");
-                    setReferenceName("");
+                    setPrompt(activeStyle.samplePrompt);
+                    setErrorMsg(null);
                   }}
-                  className="text-[11px] text-muted-foreground hover:text-danger"
+                  className="text-[11px] font-medium text-brand hover:underline whitespace-nowrap"
                 >
-                  Quitar
+                  Usar ejemplo
                 </button>
-              )}
-            </div>
-            <div className="flex items-center gap-2">
-              {referenceSrc ? (
-                <div className="relative h-12 w-12 shrink-0 overflow-hidden rounded-lg border border-border bg-stage">
-                  <ResolvedImage
-                    src={referenceSrc}
-                    alt={referenceName || "Referencia"}
-                    className="h-full w-full object-cover"
-                  />
-                </div>
-              ) : (
-                <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg border border-dashed border-border-strong bg-elevated/50 text-muted-foreground">
-                  <ImagePlus className="size-4" />
-                </div>
-              )}
-              <div className="min-w-0 flex-1">
-                <div className="truncate text-xs font-medium text-foreground">
-                  {referenceName || "Sin imagen ancla"}
-                </div>
-                <div className="flex items-center gap-2 pt-0.5">
+              </div>
+              <textarea
+                rows={3}
+                value={prompt}
+                onChange={(e) => setPrompt(e.target.value)}
+                placeholder="Ej: Comercial rápido de audífonos inalámbricos negros sobre mesa de concreto, gotas de agua en cámara lenta, cierre con precio flash y garantía…"
+                className="w-full resize-none rounded-lg border border-border bg-elevated/70 p-3 text-xs leading-relaxed text-foreground placeholder:text-muted-foreground/70 outline-none focus:border-brand"
+              />
+            </label>
+
+            {/* 3. Reference Image / Model */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-foreground">
+                  Imagen / modelo ancla
+                </span>
+                {referenceSrc && (
                   <button
                     type="button"
-                    onClick={() => setPickerOpen(true)}
-                    className="text-[11px] font-semibold text-brand hover:underline"
+                    onClick={() => {
+                      setReferenceSrc("");
+                      setReferenceName("");
+                    }}
+                    className="text-[11px] text-muted-foreground hover:text-danger"
                   >
-                    Banco / Model Studio
+                    Quitar
                   </button>
-                  <span aria-hidden="true" className="text-[11px] text-muted-foreground">
-                    ·
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => fileInputRef.current?.click()}
-                    className="text-[11px] font-medium text-muted-foreground hover:text-foreground"
-                  >
-                    Subir
-                  </button>
+                )}
+              </div>
+              <div className="flex items-center gap-2.5">
+                {referenceSrc ? (
+                  <div className="relative h-12 w-12 shrink-0 overflow-hidden rounded-lg border border-border bg-stage">
+                    <ResolvedImage
+                      src={referenceSrc}
+                      alt={referenceName || "Referencia"}
+                      className="h-full w-full object-cover"
+                    />
+                  </div>
+                ) : (
+                  <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg border border-dashed border-border-strong bg-elevated/50 text-muted-foreground">
+                    <ImagePlus className="size-4" />
+                  </div>
+                )}
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-xs font-medium text-foreground">
+                    {referenceName || "Opcional (Banco o Model Studio)"}
+                  </div>
+                  <div className="flex items-center gap-2 pt-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setPickerOpen(true)}
+                      className="text-[11px] font-semibold text-brand hover:underline"
+                    >
+                      Elegir foto
+                    </button>
+                    <span aria-hidden="true" className="text-[11px] text-muted-foreground">
+                      ·
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      className="text-[11px] text-muted-foreground hover:text-foreground"
+                    >
+                      Subir PC
+                    </button>
+                  </div>
                 </div>
               </div>
             </div>
-          </div>
 
-          {/* Visual Model Selector Card */}
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-foreground">Modelo de video disponible</span>
+            {/* 4. Visual Model Selector Card */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-foreground">Modelo de video disponible</span>
+                <button
+                  type="button"
+                  onClick={() => setModelModalOpen(true)}
+                  className="text-[11px] font-semibold text-brand hover:underline"
+                >
+                  Ver {VIDEO_MODEL_ENGINES.length} modelos
+                </button>
+              </div>
               <button
                 type="button"
                 onClick={() => setModelModalOpen(true)}
-                className="text-[11px] font-semibold text-brand hover:underline"
+                className="group flex w-full items-center gap-3 overflow-hidden rounded-xl border border-border bg-elevated/70 p-2 text-left transition-colors hover:border-brand/70"
               >
-                Ver {VIDEO_MODEL_ENGINES.length} modelos
+                <div
+                  className={`relative h-12 w-16 shrink-0 overflow-hidden rounded-lg bg-gradient-to-br ${getLabVisual(activeEngine.visualKey).gradient}`}
+                >
+                  <img
+                    src={getLabVisual(activeEngine.visualKey).src}
+                    alt={activeEngine.label}
+                    referrerPolicy="no-referrer"
+                    className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+                  />
+                  <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/55 to-transparent" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="truncate text-xs font-bold text-foreground">
+                      {activeEngine.label}
+                    </span>
+                    <ChevronRight className="size-3.5 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:text-brand" />
+                  </div>
+                  <div className="truncate text-[10px] font-medium text-brand">
+                    {activeEngine.tierLabel} · {activeEngine.bestFor}
+                  </div>
+                  <div className="truncate text-[10px] text-muted-foreground">
+                    {activeEngine.visualSignature}
+                  </div>
+                </div>
               </button>
             </div>
-            <button
-              type="button"
-              onClick={() => setModelModalOpen(true)}
-              className="group flex w-full items-center gap-3 overflow-hidden rounded-xl border border-border bg-elevated/70 p-2 text-left transition-colors hover:border-brand/70"
-            >
-              <div
-                className={`relative h-12 w-16 shrink-0 overflow-hidden rounded-lg bg-gradient-to-br ${getLabVisual(activeEngine.visualKey).gradient}`}
-              >
-                <img
-                  src={getLabVisual(activeEngine.visualKey).src}
-                  alt={activeEngine.label}
-                  className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
-                />
-                <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/55 to-transparent" />
+
+            {/* 5. Visual Style Thumbnails */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-foreground">Tipo y estética visual</span>
+                <span className="text-[11px] text-muted-foreground">{activeStyle.label}</span>
               </div>
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center justify-between gap-1">
-                  <span className="truncate text-xs font-bold text-foreground">
-                    {activeEngine.label}
+              <div className="grid grid-cols-2 gap-1.5">
+                {VIDEO_STYLE_PRESETS.map((st) => {
+                  const active = st.id === stylePresetId;
+                  const vis = getLabVisual(st.visualKey);
+                  return (
+                    <button
+                      key={st.id}
+                      type="button"
+                      onClick={() => handleSelectVideoStyle(st, false)}
+                      title={st.visualDesc}
+                      className={`group relative aspect-[16/10] overflow-hidden rounded-lg border text-left transition-all ${
+                        active
+                          ? "border-brand ring-1 ring-brand/50"
+                          : "border-border hover:border-border-strong"
+                      }`}
+                    >
+                      <div className={`h-full w-full bg-gradient-to-br ${vis.gradient}`}>
+                        <img
+                          src={vis.src}
+                          alt={st.label}
+                          referrerPolicy="no-referrer"
+                          className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+                        />
+                      </div>
+                      <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/90 via-black/35 to-black/15" />
+                      {active && (
+                        <span className="absolute top-1.5 right-1.5 flex size-4 items-center justify-center rounded-full bg-brand text-white shadow">
+                          <Check className="size-2.5" />
+                        </span>
+                      )}
+                      <div className="absolute inset-x-0 bottom-0 p-2">
+                        <div className="truncate text-[11px] font-bold leading-tight text-white">
+                          {st.label}
+                        </div>
+                        <div className="truncate text-[9px] leading-tight text-white/75">
+                          {st.hint}
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="text-[11px] leading-snug text-muted-foreground">
+                {activeStyle.visualDesc}
+              </p>
+            </div>
+
+            {/* 6. Camera Motion Grid */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-foreground">Movimiento de cámara</span>
+                <span className="text-[11px] text-muted-foreground">{activeCamera.label}</span>
+              </div>
+              <div className="grid grid-cols-3 gap-1.5">
+                {CAMERA_MOTION_PRESETS.map((cam) => {
+                  const active = cam.id === cameraPresetId;
+                  return (
+                    <button
+                      key={cam.id}
+                      type="button"
+                      onClick={() => setCameraPresetId(cam.id)}
+                      className={`flex flex-col items-center gap-1 rounded-lg border px-1.5 py-2 text-center transition-colors ${
+                        active
+                          ? "border-brand bg-brand/10 text-brand"
+                          : "border-border bg-elevated/50 text-muted-foreground hover:border-border-strong hover:text-foreground"
+                      }`}
+                    >
+                      <CameraGlyph glyph={cam.glyph} />
+                      <span className="w-full truncate text-[10px] font-semibold text-foreground">
+                        {cam.label}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* 7. Duration & Motion Intensity */}
+            <div className="space-y-2.5">
+              <div className="space-y-1">
+                <span className="block text-xs font-semibold text-foreground">Duración</span>
+                <div className="grid grid-cols-4 gap-1.5">
+                  {[5, 8, 12, 15].map((sec) => (
+                    <button
+                      key={sec}
+                      type="button"
+                      onClick={() => setDuration(sec)}
+                      className={`h-9 rounded-lg border font-mono text-[11px] font-semibold tabular-nums transition-colors ${
+                        duration === sec
+                          ? "border-brand bg-brand/12 text-brand"
+                          : "border-border bg-elevated/60 text-muted-foreground hover:text-foreground"
+                      }`}
+                    >
+                      {sec}s
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-foreground">Intensidad de movimiento</span>
+                  <span className="font-mono text-xs text-foreground tabular-nums">
+                    {motionIntensity}/10
                   </span>
-                  <ChevronRight className="size-3.5 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:text-brand" />
                 </div>
-                <div className="truncate text-[10px] font-medium text-brand">
-                  {activeEngine.tierLabel} · {activeEngine.bestFor}
-                </div>
-                <div className="truncate text-[10px] text-muted-foreground">
-                  {activeEngine.visualSignature}
+                <input
+                  type="range"
+                  min={1}
+                  max={10}
+                  value={motionIntensity}
+                  onChange={(e) => setMotionIntensity(Number(e.target.value))}
+                  className="studio-slider w-full"
+                />
+              </div>
+            </div>
+
+            {/* 8. Audio & Seed */}
+            <div className="grid grid-cols-[1fr_110px] gap-2.5">
+              <label className="block space-y-1">
+                <span className="text-xs font-semibold text-foreground">Ritmo / audio</span>
+                <select
+                  value={audioMood}
+                  onChange={(e) => setAudioMood(e.target.value)}
+                  className="h-9 w-full rounded-lg border border-border bg-elevated px-2 text-xs text-foreground outline-none focus:border-brand"
+                >
+                  {AUDIO_MOOD_OPTIONS.map((m) => (
+                    <option key={m} value={m}>
+                      {m}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <div className="space-y-1">
+                <span className="block text-xs font-semibold text-foreground">Seed</span>
+                <div className="flex h-9 items-center overflow-hidden rounded-lg border border-border bg-elevated">
+                  <input
+                    type="text"
+                    value={seed}
+                    onChange={(e) => setSeed(e.target.value.replace(/\D/g, "").slice(0, 9))}
+                    className="w-full bg-transparent px-2 font-mono text-[11px] text-foreground tabular-nums outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setSeed(String(Math.floor(100000 + Math.random() * 899999)))}
+                    title="Semilla aleatoria"
+                    className="flex h-full w-8 shrink-0 items-center justify-center border-l border-border text-muted-foreground hover:text-foreground"
+                  >
+                    <Dices className="size-3.5" />
+                  </button>
                 </div>
               </div>
+            </div>
+
+            {/* 9. Ecosystem Project Routing */}
+            <div className="space-y-2 border-t border-border pt-3">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-foreground">Sincronización a proyecto</span>
+                <label className="flex cursor-pointer items-center gap-1.5 text-[11px] text-muted-foreground">
+                  <input
+                    type="checkbox"
+                    checked={syncAllProjects}
+                    onChange={(e) => setSyncAllProjects(e.target.checked)}
+                    className="accent-[var(--brand)]"
+                  />
+                  Todos ({ecosystems.length})
+                </label>
+              </div>
+              <div className="grid grid-cols-[1fr_110px] gap-2">
+                <select
+                  disabled={syncAllProjects}
+                  value={targetEcoId}
+                  onChange={(e) => setTargetEcoId(e.target.value)}
+                  className="h-9 rounded-lg border border-border bg-elevated px-2 text-xs text-foreground outline-none focus:border-brand disabled:opacity-50"
+                >
+                  <option value="">Solo espacio Video</option>
+                  {ecosystems.map((eco) => (
+                    <option key={eco.id} value={eco.id}>
+                      {eco.name}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={channel}
+                  onChange={(e) => setChannel(e.target.value as EcosystemChannelKey)}
+                  className="h-9 rounded-lg border border-border bg-elevated px-2 text-xs text-foreground outline-none focus:border-brand"
+                >
+                  {CHANNELS.map((ch) => (
+                    <option key={ch.id} value={ch.id}>
+                      {ch.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+          </div>
+
+          {/* Pinned Generate Footer inside left rail */}
+          <div className="space-y-2 border-t border-border bg-card p-3.5">
+            {errorMsg && (
+              <div className="rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-xs text-danger">
+                {errorMsg}
+              </div>
+            )}
+            <button
+              type="submit"
+              disabled={generating}
+              className="flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-brand px-4 text-xs font-semibold text-brand-foreground transition-colors hover:bg-brand-hover disabled:opacity-60"
+            >
+              {generating ? (
+                <>
+                  <Loader2 className="size-4 animate-spin" />
+                  Dirigiendo storyboard IA…
+                </>
+              ) : (
+                <>
+                  <Wand2 className="size-4" />
+                  Generar toma y storyboard
+                </>
+              )}
             </button>
           </div>
-
-          {/* Camera Motion Grid (Higgsfield signature control) */}
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-foreground">Movimiento de cámara</span>
-              <span className="text-[11px] text-muted-foreground">{activeCamera.label}</span>
-            </div>
-            <div className="grid grid-cols-3 gap-1.5">
-              {CAMERA_MOTION_PRESETS.map((cam) => {
-                const active = cam.id === cameraPresetId;
-                return (
-                  <button
-                    key={cam.id}
-                    type="button"
-                    onClick={() => setCameraPresetId(cam.id)}
-                    className={`flex flex-col items-center gap-1 rounded-lg border px-1.5 py-2 text-center transition-colors ${
-                      active
-                        ? "border-brand bg-brand/10 text-brand"
-                        : "border-border bg-elevated/50 text-muted-foreground hover:border-border-strong hover:text-foreground"
-                    }`}
-                  >
-                    <CameraGlyph glyph={cam.glyph} />
-                    <span className="w-full truncate text-[10px] font-semibold text-foreground">
-                      {cam.label}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Visual Style Thumbnails */}
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-foreground">Estética visual de video</span>
-              <span className="text-[11px] text-muted-foreground">{activeStyle.label}</span>
-            </div>
-            <div className="grid grid-cols-2 gap-1.5">
-              {VIDEO_STYLE_PRESETS.map((st) => {
-                const active = st.id === stylePresetId;
-                const vis = getLabVisual(st.visualKey);
-                return (
-                  <button
-                    key={st.id}
-                    type="button"
-                    onClick={() => handleSelectVideoStyle(st, false)}
-                    title={st.visualDesc}
-                    className={`group relative aspect-[16/10] overflow-hidden rounded-lg border text-left transition-all ${
-                      active
-                        ? "border-brand ring-1 ring-brand/50"
-                        : "border-border hover:border-border-strong"
-                    }`}
-                  >
-                    <div className={`h-full w-full bg-gradient-to-br ${vis.gradient}`}>
-                      <img
-                        src={vis.src}
-                        alt={st.label}
-                        className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
-                      />
-                    </div>
-                    <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/90 via-black/35 to-black/15" />
-                    {active && (
-                      <span className="absolute top-1.5 right-1.5 flex size-4 items-center justify-center rounded-full bg-brand text-white shadow">
-                        <Check className="size-2.5" />
-                      </span>
-                    )}
-                    <div className="absolute inset-x-0 bottom-0 p-2">
-                      <div className="truncate text-[11px] font-bold leading-tight text-white">
-                        {st.label}
-                      </div>
-                      <div className="truncate text-[9px] leading-tight text-white/75">
-                        {st.hint}
-                      </div>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Duration */}
-          <div className="space-y-1">
-            <span className="block text-xs font-semibold text-foreground">Duración</span>
-            <div className="grid grid-cols-4 gap-1.5">
-              {[5, 8, 12, 15].map((sec) => (
-                <button
-                  key={sec}
-                  type="button"
-                  onClick={() => setDuration(sec)}
-                  className={`h-9 rounded-lg border font-mono text-[11px] font-semibold tabular-nums transition-colors ${
-                    duration === sec
-                      ? "border-brand bg-brand/12 text-brand"
-                      : "border-border bg-elevated/60 text-muted-foreground hover:text-foreground"
-                  }`}
-                >
-                  {sec}s
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* Motion Intensity & Audio */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-foreground">Intensidad de movimiento</span>
-              <span className="font-mono text-xs text-foreground tabular-nums">
-                {motionIntensity}/10
-              </span>
-            </div>
-            <input
-              type="range"
-              min={1}
-              max={10}
-              value={motionIntensity}
-              onChange={(e) => setMotionIntensity(Number(e.target.value))}
-              className="studio-slider w-full"
-            />
-          </div>
-
-          <div className="grid grid-cols-[1fr_110px] gap-2.5">
-            <label className="block space-y-1">
-              <span className="text-xs font-semibold text-foreground">Ritmo / audio</span>
-              <select
-                value={audioMood}
-                onChange={(e) => setAudioMood(e.target.value)}
-                className="h-9 w-full rounded-lg border border-border bg-elevated px-2 text-xs text-foreground outline-none focus:border-brand"
-              >
-                {AUDIO_MOOD_OPTIONS.map((m) => (
-                  <option key={m} value={m}>
-                    {m}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <div className="space-y-1">
-              <span className="block text-xs font-semibold text-foreground">Seed</span>
-              <div className="flex h-9 items-center overflow-hidden rounded-lg border border-border bg-elevated">
-                <input
-                  type="text"
-                  value={seed}
-                  onChange={(e) => setSeed(e.target.value.replace(/\D/g, "").slice(0, 9))}
-                  className="w-full bg-transparent px-2 font-mono text-[11px] text-foreground tabular-nums outline-none"
-                />
-                <button
-                  type="button"
-                  onClick={() => setSeed(String(Math.floor(100000 + Math.random() * 899999)))}
-                  title="Semilla aleatoria"
-                  className="flex h-full w-8 shrink-0 items-center justify-center border-l border-border text-muted-foreground hover:text-foreground"
-                >
-                  <Dices className="size-3.5" />
-                </button>
-              </div>
-            </div>
-          </div>
-
-          {/* Ecosystem Project Routing */}
-          <div className="space-y-2 border-t border-border pt-3">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-foreground">Proyecto destino</span>
-              <label className="flex cursor-pointer items-center gap-1.5 text-[11px] text-muted-foreground">
-                <input
-                  type="checkbox"
-                  checked={syncAllProjects}
-                  onChange={(e) => setSyncAllProjects(e.target.checked)}
-                  className="accent-[var(--brand)]"
-                />
-                Todos ({ecosystems.length})
-              </label>
-            </div>
-            <div className="grid grid-cols-[1fr_110px] gap-2">
-              <select
-                disabled={syncAllProjects}
-                value={targetEcoId}
-                onChange={(e) => setTargetEcoId(e.target.value)}
-                className="h-9 rounded-lg border border-border bg-elevated px-2 text-xs text-foreground outline-none focus:border-brand disabled:opacity-50"
-              >
-                <option value="">Solo espacio Video</option>
-                {ecosystems.map((eco) => (
-                  <option key={eco.id} value={eco.id}>
-                    {eco.name}
-                  </option>
-                ))}
-              </select>
-              <select
-                value={channel}
-                onChange={(e) => setChannel(e.target.value as EcosystemChannelKey)}
-                className="h-9 rounded-lg border border-border bg-elevated px-2 text-xs text-foreground outline-none focus:border-brand"
-              >
-                {CHANNELS.map((ch) => (
-                  <option key={ch.id} value={ch.id}>
-                    {ch.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          {errorMsg && (
-            <div className="rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-xs text-danger">
-              {errorMsg}
-            </div>
-          )}
-
-          <button
-            type="submit"
-            disabled={generating}
-            className="flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-brand px-4 text-xs font-semibold text-brand-foreground transition-colors hover:bg-brand-hover disabled:opacity-60"
-          >
-            {generating ? (
-              <>
-                <Loader2 className="size-4 animate-spin" />
-                Dirigiendo storyboard IA…
-              </>
-            ) : (
-              <>
-                <Wand2 className="size-4" />
-                Generar toma y storyboard
-              </>
-            )}
-          </button>
         </form>
 
-        {/* Right Cinematic Monitor, Higgsfield Visual Explore & Blueprint */}
-        <div className="flex flex-col gap-5">
-          {/* Top View Switcher */}
+        {/* Right Output Canvas — sticky so the live output stays visible while adjusting controls */}
+        <div className="flex flex-col gap-5 lg:sticky lg:top-4 lg:self-start">
+          {/* Top Output Bar */}
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card px-3.5 py-2">
-            <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-              <Sparkles className="size-3.5 text-brand" />
-              <span className="font-semibold text-foreground">{activeEngine.label}</span>
+            <div className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+              <Sparkles className="size-3.5 shrink-0 text-brand" />
+              <span className="truncate font-semibold text-foreground">
+                {activeEngine.label}
+              </span>
               <span aria-hidden="true">·</span>
-              <span>{activeStyle.label}</span>
+              <span className="truncate">{activeStyle.label}</span>
               <span aria-hidden="true">·</span>
-              <span>{activeCamera.label}</span>
+              <span className="truncate">{activeCamera.label}</span>
+              <span aria-hidden="true" className="hidden sm:inline">·</span>
+              <span className="hidden font-mono text-[11px] tabular-nums sm:inline">
+                {duration}s
+              </span>
             </div>
             <div className="flex items-center gap-1 rounded-lg border border-border bg-elevated/70 p-0.5">
               <button
                 type="button"
-                onClick={() => setCanvasTab("explore")}
+                onClick={() => setCanvasTab("monitor")}
                 className={`rounded-md px-3 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap ${
-                  canvasTab === "explore" || !activeJob
+                  canvasTab === "monitor"
                     ? "bg-card text-foreground shadow-sm"
                     : "text-muted-foreground hover:text-foreground"
                 }`}
               >
-                Modelos y estéticas
+                Output {activeJob ? `(${activeJob.shots.length} planos)` : ""}
               </button>
               <button
                 type="button"
-                disabled={!activeJob && !generating}
-                onClick={() => setCanvasTab("monitor")}
-                className={`rounded-md px-3 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap disabled:opacity-45 ${
-                  canvasTab === "monitor" && (activeJob || generating)
+                onClick={() => setCanvasTab("explore")}
+                className={`rounded-md px-3 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                  canvasTab === "explore"
                     ? "bg-card text-foreground shadow-sm"
                     : "text-muted-foreground hover:text-foreground"
                 }`}
               >
-                Monitor {activeJob ? `(${activeJob.shots.length} planos)` : ""}
+                Estilos y modelos
               </button>
             </div>
           </div>
 
-          {generating && canvasTab === "monitor" && !activeJob ? (
-            <div className="flex min-h-[420px] flex-col items-center justify-center gap-3 rounded-xl border border-border bg-[#0d0e12] text-white">
+          {generating && canvasTab === "monitor" ? (
+            <div className="flex min-h-[440px] flex-col items-center justify-center gap-3 rounded-xl border border-border bg-[#0d0e12] text-white">
               <Loader2 className="size-7 animate-spin text-brand" />
               <p className="text-sm font-semibold">Componiendo planos, cámara y guión…</p>
               <p className="text-xs text-white/60">
-                {activeEngine.label} · {aspect} · {activeCamera.label}
+                {activeEngine.label} · {aspect} · {activeCamera.label} · {duration}s
               </p>
             </div>
-          ) : canvasTab === "explore" || !activeJob ? (
+          ) : canvasTab === "monitor" && !activeJob ? (
+            /* Live Framing Output Preview before first generation */
+            <div className="overflow-hidden rounded-xl border border-border bg-[#0d0e12] text-white">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 px-4 py-2.5">
+                <div className="min-w-0">
+                  <div className="text-sm font-semibold text-white">
+                    Vista previa del output
+                  </div>
+                  <div className="flex items-center gap-1.5 text-[11px] text-white/60 tabular-nums">
+                    <span>{ASPECT_DIMENSIONS[aspect].width}×{ASPECT_DIMENSIONS[aspect].height}</span>
+                    <span aria-hidden="true">·</span>
+                    <span>{duration}s</span>
+                    <span aria-hidden="true">·</span>
+                    <span>Intensidad {motionIntensity}/10</span>
+                  </div>
+                </div>
+                <div className="flex items-center gap-1 rounded-lg border border-white/10 bg-white/5 p-0.5">
+                  {(["9:16", "1:1", "16:9"] as const).map((fmt) => (
+                    <button
+                      key={fmt}
+                      type="button"
+                      onClick={() => {
+                        setAspect(fmt);
+                        setPreviewAspect(fmt);
+                      }}
+                      className={`rounded-md px-2.5 py-1 font-mono text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                        aspect === fmt
+                          ? "bg-brand text-white"
+                          : "text-white/70 hover:text-white"
+                      }`}
+                    >
+                      {fmt}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex min-h-[380px] items-center justify-center bg-[#07080b] p-5">
+                <div
+                  className={`relative flex overflow-hidden rounded-lg border border-white/15 bg-black shadow-2xl transition-all ${monitorRatioClass}`}
+                >
+                  {referenceSrc ? (
+                    <ResolvedImage
+                      src={referenceSrc}
+                      alt={referenceName || "Referencia"}
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    <div
+                      className={`h-full w-full bg-gradient-to-br ${getLabVisual(activeStyle.visualKey).gradient}`}
+                    >
+                      <img
+                        src={getLabVisual(activeStyle.visualKey).src}
+                        alt={activeStyle.label}
+                        referrerPolicy="no-referrer"
+                        className="h-full w-full object-cover opacity-85"
+                      />
+                    </div>
+                  )}
+                  <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/90 via-black/30 to-black/35" />
+
+                  <div className="absolute inset-x-0 top-0 flex items-center justify-between px-4 pt-3 font-mono text-[10px] text-white/80 tabular-nums">
+                    <span>{activeEngine.label}</span>
+                    <span>{aspect} · {duration}s</span>
+                  </div>
+
+                  <div className="absolute inset-x-0 bottom-0 space-y-1.5 p-4 text-left">
+                    <div className="text-[10px] font-medium text-white/75">
+                      {activeStyle.label} · {activeCamera.label}
+                    </div>
+                    <p className="line-clamp-3 text-sm font-bold leading-snug text-white drop-shadow-md sm:text-base">
+                      {prompt.trim() || "Escribe tu guión a la izquierda y pulsa Generar para ver el storyboard y los planos aquí."}
+                    </p>
+                    <div className="text-[10px] text-white/65">
+                      Audio: {audioMood}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 bg-[#101218] px-4 py-3">
+                <p className="text-xs text-white/65">
+                  Todos los controles de la izquierda actualizan este encuadre en vivo antes de generar.
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPrompt(activeStyle.samplePrompt);
+                      setErrorMsg(null);
+                    }}
+                    className="flex h-8 items-center gap-1.5 rounded-lg border border-white/15 bg-white/10 px-3 text-xs font-semibold text-white transition-colors hover:bg-white/15 whitespace-nowrap"
+                  >
+                    <Sparkles className="size-3.5 text-brand" />
+                    Cargar guión de ejemplo
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCanvasTab("explore")}
+                    className="flex h-8 items-center gap-1.5 rounded-lg border border-white/15 bg-white/5 px-3 text-xs font-medium text-white/85 transition-colors hover:bg-white/12 whitespace-nowrap"
+                  >
+                    Explorar estilos y modelos
+                  </button>
+                </div>
+              </div>
+            </div>
+          ) : canvasTab === "explore" ? (
             <div className="space-y-6 rounded-2xl border border-border bg-[#0b0c10] p-5 text-white">
               {/* Available Video Model Showcase */}
               <div className="space-y-3">

@@ -326,13 +326,20 @@ export function ImageLabTab({
         </div>
       </div>
 
-      {/* Main Split Workspace */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[360px_1fr]">
+      {/* Main Split Workspace: All Functions (Left) + Output Canvas (Right) */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[360px_1fr] lg:items-start">
         {/* Left Art Direction Rail */}
         <form
           onSubmit={handleGenerate}
-          className="flex flex-col gap-4 rounded-xl border border-border bg-card p-4"
+          className="flex flex-col overflow-hidden rounded-xl border border-border bg-card lg:sticky lg:top-4 lg:max-h-[calc(100vh-110px)]"
         >
+          <div className="flex items-center justify-between border-b border-border px-4 py-2.5">
+            <span className="text-xs font-bold text-foreground">Controles de creación</span>
+            <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
+              {ASPECT_DIMENSIONS[aspect].width}×{ASPECT_DIMENSIONS[aspect].height}
+            </span>
+          </div>
+          <div className="flex flex-col gap-4 overflow-y-auto p-4">
           {/* Format Grid */}
           <div className="space-y-1.5">
             <div className="flex items-center justify-between">
@@ -639,33 +646,37 @@ export function ImageLabTab({
             </div>
           </div>
 
-          {errorMsg && (
-            <div className="rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-xs text-danger">
-              {errorMsg}
-            </div>
-          )}
+          </div>
 
-          <button
-            type="submit"
-            disabled={generating}
-            className="flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-brand px-4 text-xs font-semibold text-brand-foreground transition-colors hover:bg-brand-hover disabled:opacity-60"
-          >
-            {generating ? (
-              <>
-                <Loader2 className="size-4 animate-spin" />
-                Creando dirección de arte…
-              </>
-            ) : (
-              <>
-                <Wand2 className="size-4" />
-                Generar {variantCount} conceptos
-              </>
+          <div className="space-y-2 border-t border-border bg-card p-3.5">
+            {errorMsg && (
+              <div className="rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-xs text-danger">
+                {errorMsg}
+              </div>
             )}
-          </button>
+
+            <button
+              type="submit"
+              disabled={generating}
+              className="flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-brand px-4 text-xs font-semibold text-brand-foreground transition-colors hover:bg-brand-hover disabled:opacity-60"
+            >
+              {generating ? (
+                <>
+                  <Loader2 className="size-4 animate-spin" />
+                  Creando dirección de arte…
+                </>
+              ) : (
+                <>
+                  <Wand2 className="size-4" />
+                  Generar {variantCount} conceptos
+                </>
+              )}
+            </button>
+          </div>
         </form>
 
         {/* Right Variant Showcase & Higgsfield Visual Explore Canvas */}
-        <div className="flex flex-col gap-5">
+        <div className="flex flex-col gap-5 lg:sticky lg:top-4 lg:self-start">
           {/* Top Canvas Mode Switcher */}
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card px-3.5 py-2">
             <div className="flex items-center gap-1.5 text-xs text-muted-foreground">

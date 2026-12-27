@@ -5,6 +5,7 @@ import {
   AudioLines,
   BookmarkPlus,
   Clapperboard,
+  Code2,
   Copy,
   Cpu,
   Database,
@@ -44,8 +45,12 @@ import { ProjectsHubTab } from "./ProjectsHubTab";
 import { QuickMagicToolModal } from "./QuickMagicToolModal";
 import { RemoveBgModal } from "./RemoveBgModal";
 import { SaveAsTemplateModal } from "./SaveAsTemplateModal";
+import { FrontendResourcesDirectory } from "./FrontendResourcesDirectory";
+import { HtmlBlocksGallery } from "./HtmlBlocksGallery";
 import { VideoContentLab } from "./VideoContentLab";
 import { VideoToolsTab, type VideoToolsInitialRequest } from "./VideoToolsTab";
+import { FRONTEND_RESOURCES } from "@/src/lib/frontendResources";
+import { HTML_BLOCKS } from "@/src/lib/htmlBlocksCatalog";
 import {
   FREE_MODEL_CATEGORIES,
   FREE_MODELS,
@@ -328,6 +333,9 @@ export function DashboardView({
     "projects" | "content-lab" | "video-tools" | "audio-tools"
   >("projects");
   const [videoToolsReq, setVideoToolsReq] = useState<VideoToolsInitialRequest | null>(null);
+  const [templatesSubMode, setTemplatesSubMode] = useState<
+    "visual" | "html-blocks" | "frontend-resources"
+  >("visual");
   const [templateFilter, setTemplateFilter] = useState<"todas" | TemplateTag>("todas");
   const [templateQuery, setTemplateQuery] = useState("");
   const [templateAspectFilter, setTemplateAspectFilter] = useState<TemplateAspectFilter>("all");
@@ -1000,11 +1008,15 @@ export function DashboardView({
                     Centro de plantillas
                   </h1>
                   <p className="text-sm text-muted-foreground">
-                    Biblioteca de {TEMPLATES.length} plantillas listas para TikTok, Instagram, E-commerce y Dropshipping, canales de noticias virales, páginas web, blogs, curiosidades y trivias.
+                    {templatesSubMode === "visual"
+                      ? `Biblioteca de ${TEMPLATES.length} plantillas visuales para TikTok, Instagram, E-commerce, noticias virales y web.`
+                      : templatesSubMode === "html-blocks"
+                        ? `${HTML_BLOCKS.length} bloques HTML + CSS listos para cotizaciones, facturas/invoices, emails transaccionales, landings, logins y más.`
+                        : `${FRONTEND_RESOURCES.length} fuentes gratuitas y open-source de todo el mundo para acelerar tu desarrollo frontend.`}
                   </p>
                 </div>
 
-                {ecosystems.length > 0 && (
+                {templatesSubMode === "visual" && ecosystems.length > 0 && (
                   <label className="flex items-center gap-2 text-xs text-muted-foreground">
                     <span className="whitespace-nowrap">Vincular al abrir:</span>
                     <select
@@ -1023,6 +1035,73 @@ export function DashboardView({
                 )}
               </div>
 
+              {/* Section Mode Switcher */}
+              <div className="flex flex-wrap items-center gap-1 rounded-xl border border-border bg-elevated/80 p-1 w-fit">
+                <button
+                  type="button"
+                  onClick={() => setTemplatesSubMode("visual")}
+                  className={`flex h-9 items-center gap-2 rounded-lg px-3.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                    templatesSubMode === "visual"
+                      ? "bg-card text-foreground shadow-sm"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  <LayoutTemplate
+                    className={`size-3.5 ${templatesSubMode === "visual" ? "text-brand" : ""}`}
+                  />
+                  <span>Plantillas visuales</span>
+                  <span className="font-mono text-[10px] tabular-nums opacity-70">
+                    {TEMPLATES.length}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setTemplatesSubMode("html-blocks")}
+                  className={`flex h-9 items-center gap-2 rounded-lg px-3.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                    templatesSubMode === "html-blocks"
+                      ? "bg-card text-foreground shadow-sm"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  <Code2
+                    className={`size-3.5 ${templatesSubMode === "html-blocks" ? "text-brand" : ""}`}
+                  />
+                  <span>Bloques HTML</span>
+                  <span className="font-mono text-[10px] tabular-nums opacity-70">
+                    {HTML_BLOCKS.length}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setTemplatesSubMode("frontend-resources")}
+                  className={`flex h-9 items-center gap-2 rounded-lg px-3.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                    templatesSubMode === "frontend-resources"
+                      ? "bg-card text-foreground shadow-sm"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  <Globe
+                    className={`size-3.5 ${templatesSubMode === "frontend-resources" ? "text-brand" : ""}`}
+                  />
+                  <span>Fuentes gratis globales</span>
+                  <span className="font-mono text-[10px] tabular-nums opacity-70">
+                    {FRONTEND_RESOURCES.length}
+                  </span>
+                </button>
+              </div>
+
+              {templatesSubMode === "html-blocks" && (
+                <HtmlBlocksGallery studioTheme={theme} onNotify={onNotify} />
+              )}
+
+              {templatesSubMode === "frontend-resources" && (
+                <FrontendResourcesDirectory onNotify={onNotify} />
+              )}
+
+              {templatesSubMode === "visual" && (
+              <>
               {/* Search & Format Toolbar */}
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="relative min-w-[240px] flex-1 max-w-md">
@@ -1342,6 +1421,8 @@ export function DashboardView({
                     </div>
                   )}
                 </>
+              )}
+              </>
               )}
             </section>
           )}
