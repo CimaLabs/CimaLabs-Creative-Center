@@ -9,8 +9,11 @@ import {
   type TemplateTag,
 } from "./types";
 import { ECOM_STOCK_PHOTOS, ECOM_TEMPLATES } from "./ecommerceTemplates";
+import { CREATOR_STOCK_PHOTOS, SOCIAL_VIRAL_TEMPLATES } from "./socialViralTemplates";
+import { DROPSHIP_EXPANSION_TEMPLATES } from "./dropshipExpansionTemplates";
 
 export const ECOM_SUB_TAGS: TemplateTag[] = [
+  "dropshipping",
   "producto-pagina",
   "producto-post",
   "producto-historia",
@@ -23,13 +26,17 @@ export function isEcommerceTag(tag?: TemplateTag): boolean {
 }
 
 export const TEMPLATE_TAG_LABELS: Record<string, string> = {
-  noticias: "Noticias",
+  noticias: "Noticias Virales",
   curiosidades: "Curiosidades",
   trivias: "Trivias",
-  blog: "Blog y Web",
+  blog: "Blog",
+  web: "Web / Landing",
   redes: "Redes",
-  video: "Video",
+  tiktok: "TikTok",
+  instagram: "Instagram",
+  video: "Reels y Video",
   ecommerce: "E-commerce",
+  dropshipping: "Dropshipping Ads",
   "producto-pagina": "Página producto",
   "producto-post": "Post producto",
   "producto-historia": "Historia / Reel",
@@ -111,6 +118,7 @@ export const STOCK_PHOTOS = [
     group: "noticias",
   },
   ...ECOM_STOCK_PHOTOS,
+  ...CREATOR_STOCK_PHOTOS,
 ] as const;
 
 export type StudioTemplate = {
@@ -2722,6 +2730,8 @@ export const TEMPLATES: StudioTemplate[] = [
       ]),
   },
   ...ECOM_TEMPLATES,
+  ...DROPSHIP_EXPANSION_TEMPLATES,
+  ...SOCIAL_VIRAL_TEMPLATES,
 ];
 
 export function createStarterProjects(): StudioProject[] {

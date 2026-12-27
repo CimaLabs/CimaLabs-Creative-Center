@@ -9,13 +9,22 @@ import os from "os";
 import path from "path";
 import { promisify } from "util";
 import { GoogleGenAI } from "@google/genai";
+import {
+  FFMPEG_BIN,
+  FFPROBE_BIN,
+  callCobaltFallback,
+  getProvidersStatus,
+  isKnownSocialPlatformUrl,
+  isYtDlpAvailable,
+  runYtDlpDownload,
+  runYtDlpJson,
+  runYtDlpSubtitles,
+} from "./freeTierProviders";
 
 const execFileAsync = promisify(execFile);
 
 const MAX_UPLOAD_BYTES = 80 * 1024 * 1024;
 const MAX_FETCH_BYTES = 65 * 1024 * 1024;
-const FFMPEG_BIN = "/usr/bin/ffmpeg";
-const FFPROBE_BIN = "/usr/bin/ffprobe";
 
 const upload = multer({
   storage: multer.diskStorage({
@@ -308,7 +317,18 @@ function formatSrtTime(seconds: number): string {
 export function createVideoToolsRouter(): express.Router {
   const router = express.Router();
 
-  // 1. YouTube Extractor (oEmbed + maxres/hq thumbnails + open Piped metadata check)
+  // 0. Live Free-Tier Providers Status & Documentation Registry
+  router.get("/api/video-tools/providers", async (_req, res) => {
+    try {
+      const status = await getProvidersStatus();
+      res.json(status);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "No se pudo verificar los proveedores.";
+      res.status(500).json({ error: msg });
+    }
+  });
+
+  // 1. YouTube Extractor (oEmbed + maxres/hq thumbnails + local yt-dlp + Piped fallback)
   router.post("/api/video-tools/youtube", async (req, res) => {
     try {
       const url = typeof req.body?.url === "string" ? req.body.url.trim() : "";
@@ -319,20 +339,25 @@ export function createVideoToolsRouter(): express.Router {
       }
 
       const canonicalUrl = `https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}`;
-      const oembedEndpoint = `https://www.youtube.com/oembed?url=${encodeURIComponent(canonicalUrl)}&format=json`;
-      const oembedRes = await safeFetch(oembedEndpoint, { method: "GET" }, 10_000);
-      if (!oembedRes.response.ok) {
-        res.status(404).json({ error: "No se encontró el video en YouTube o es privado." });
-        return;
-      }
-      const oembed = (await oembedRes.response.json()) as {
+      const safeCanonical = (await assertSafeExternalUrl(canonicalUrl)).toString();
+
+      let oembed: {
         title?: string;
         author_name?: string;
         author_url?: string;
         width?: number;
         height?: number;
         thumbnail_url?: string;
-      };
+      } = {};
+      try {
+        const oembedEndpoint = `https://www.youtube.com/oembed?url=${encodeURIComponent(safeCanonical)}&format=json`;
+        const oembedRes = await safeFetch(oembedEndpoint, { method: "GET" }, 10_000);
+        if (oembedRes.response.ok) {
+          oembed = (await oembedRes.response.json()) as typeof oembed;
+        }
+      } catch {
+        // Continue — yt-dlp may still resolve metadata
+      }
 
       // Probe real available thumbnails
       const thumbCandidates = [
@@ -356,58 +381,155 @@ export function createVideoToolsRouter(): express.Router {
         thumbnails.push({ label: "Miniatura oficial", url: oembed.thumbnail_url });
       }
 
-      // Lightweight probe of public Piped API mirrors for open streams (strictly optional, short timeout)
-      const streams: Array<{ label: string; url: string; mimeType: string; kind: "video" | "audio" }> = [];
+      const streams: Array<{
+        label: string;
+        url: string;
+        mimeType: string;
+        kind: "video" | "audio";
+        useYtDlp?: boolean;
+        mode?: "video" | "audio";
+        provider?: string;
+      }> = [];
       let duration = 0;
-      const pipedHosts = ["https://pipedapi.kavin.rocks", "https://pipedapi.adminforge.de"];
-      for (const host of pipedHosts) {
-        try {
-          const pRes = await safeFetch(`${host}/streams/${encodeURIComponent(videoId)}`, { method: "GET" }, 4500);
-          if (!pRes.response.ok) continue;
-          const pData = (await pRes.response.json()) as {
-            duration?: number;
-            videoStreams?: Array<{ url?: string; quality?: string; mimeType?: string; videoOnly?: boolean }>;
-            audioStreams?: Array<{ url?: string; bitrate?: number; mimeType?: string }>;
-          };
-          if (pData.duration) duration = pData.duration;
-          const muxed = (pData.videoStreams || []).filter((s) => !s.videoOnly && s.url);
-          for (const vs of muxed.slice(0, 3)) {
-            if (vs.url) {
+      let width = oembed.width || 1280;
+      let height = oembed.height || 720;
+      let title = oembed.title || "";
+      let authorName = oembed.author_name || "";
+      let hasCaptions = false;
+      let provider = "oembed";
+
+      // Primary free local engine: yt-dlp (reliable local download + format probe)
+      const ytDlpReady = await isYtDlpAvailable();
+      const ytdlpInfo = ytDlpReady ? await runYtDlpJson(safeCanonical) : null;
+      if (ytdlpInfo) {
+        provider = "yt-dlp";
+        if (ytdlpInfo.title && !title) title = ytdlpInfo.title;
+        if ((ytdlpInfo.uploader || ytdlpInfo.channel) && !authorName) {
+          authorName = ytdlpInfo.uploader || ytdlpInfo.channel || "YouTube";
+        }
+        if (ytdlpInfo.duration) duration = Math.round(ytdlpInfo.duration);
+        hasCaptions = Boolean(
+          (ytdlpInfo.subtitles && Object.keys(ytdlpInfo.subtitles).length > 0) ||
+            (ytdlpInfo.automatic_captions && Object.keys(ytdlpInfo.automatic_captions).length > 0)
+        );
+        const firstThumb = ytdlpInfo.thumbnail;
+        if (thumbnails.length === 0 && firstThumb && /^https?:\/\//i.test(firstThumb)) {
+          thumbnails.push({ label: "Miniatura YouTube", url: firstThumb });
+        }
+
+        // Prefer server-side yt-dlp+FFmpeg merged MP4 & MP3 (never suffers CORS/expired links)
+        streams.push({
+          label: "Video HD hasta 1080p MP4 (yt-dlp + FFmpeg)",
+          url: safeCanonical,
+          mimeType: "video/mp4",
+          kind: "video",
+          useYtDlp: true,
+          mode: "video",
+          provider: "yt-dlp",
+        });
+        streams.push({
+          label: "Solo Audio MP3 192 kbps (yt-dlp + FFmpeg)",
+          url: safeCanonical,
+          mimeType: "audio/mpeg",
+          kind: "audio",
+          useYtDlp: true,
+          mode: "audio",
+          provider: "yt-dlp",
+        });
+
+        const muxedBest = (ytdlpInfo.formats || []).find(
+          (f) => f.vcodec && f.vcodec !== "none" && f.acodec && f.acodec !== "none" && f.url && /^https?:\/\//i.test(f.url)
+        );
+        if (muxedBest?.width && muxedBest?.height) {
+          width = muxedBest.width;
+          height = muxedBest.height;
+        }
+      } else {
+        // Fallback 1: Public Piped API mirrors for direct streams
+        const pipedHosts = ["https://pipedapi.kavin.rocks", "https://pipedapi.adminforge.de"];
+        for (const host of pipedHosts) {
+          try {
+            const pRes = await safeFetch(`${host}/streams/${encodeURIComponent(videoId)}`, { method: "GET" }, 4500);
+            if (!pRes.response.ok) continue;
+            const pData = (await pRes.response.json()) as {
+              duration?: number;
+              videoStreams?: Array<{ url?: string; quality?: string; mimeType?: string; videoOnly?: boolean }>;
+              audioStreams?: Array<{ url?: string; bitrate?: number; mimeType?: string }>;
+            };
+            if (pData.duration) duration = pData.duration;
+            const muxed = (pData.videoStreams || []).filter((s) => !s.videoOnly && s.url);
+            for (const vs of muxed.slice(0, 3)) {
+              if (vs.url) {
+                streams.push({
+                  label: `Video ${vs.quality || "MP4"} (con audio)`,
+                  url: vs.url,
+                  mimeType: vs.mimeType || "video/mp4",
+                  kind: "video",
+                  provider: "piped-api",
+                });
+              }
+            }
+            const bestAudio = (pData.audioStreams || []).find((a) => a.url);
+            if (bestAudio?.url) {
               streams.push({
-                label: `Video ${vs.quality || "MP4"} (con audio)`,
-                url: vs.url,
-                mimeType: vs.mimeType || "video/mp4",
-                kind: "video",
+                label: `Solo Audio (${Math.round((bestAudio.bitrate || 128000) / 1000)} kbps)`,
+                url: bestAudio.url,
+                mimeType: bestAudio.mimeType || "audio/mp4",
+                kind: "audio",
+                provider: "piped-api",
               });
             }
+            if (streams.length > 0) {
+              provider = "piped-api";
+              break;
+            }
+          } catch {
+            // Ignore mirror failure
           }
-          const bestAudio = (pData.audioStreams || []).find((a) => a.url);
-          if (bestAudio?.url) {
-            streams.push({
-              label: `Solo Audio (${Math.round((bestAudio.bitrate || 128000) / 1000)} kbps)`,
-              url: bestAudio.url,
-              mimeType: bestAudio.mimeType || "audio/mp4",
-              kind: "audio",
-            });
-          }
-          if (streams.length > 0) break;
-        } catch {
-          // Ignore mirror failure
         }
+
+        // Still expose local yt-dlp action if binary exists even when --dump-json timed out
+        if (streams.length === 0 && ytDlpReady) {
+          streams.push({
+            label: "Intentar descarga directa MP4 (yt-dlp)",
+            url: safeCanonical,
+            mimeType: "video/mp4",
+            kind: "video",
+            useYtDlp: true,
+            mode: "video",
+            provider: "yt-dlp",
+          });
+          streams.push({
+            label: "Intentar extraer MP3 (yt-dlp)",
+            url: safeCanonical,
+            mimeType: "audio/mpeg",
+            kind: "audio",
+            useYtDlp: true,
+            mode: "audio",
+            provider: "yt-dlp",
+          });
+        }
+      }
+
+      if (!title && thumbnails.length === 0 && streams.length === 0) {
+        res.status(404).json({ error: "No se encontró el video en YouTube o es privado." });
+        return;
       }
 
       res.json({
         videoId,
-        canonicalUrl,
+        canonicalUrl: safeCanonical,
         embedUrl: `https://www.youtube-nocookie.com/embed/${videoId}`,
-        title: oembed.title || `Video YouTube ${videoId}`,
-        authorName: oembed.author_name || "YouTube",
+        title: title || `Video YouTube ${videoId}`,
+        authorName: authorName || "YouTube",
         authorUrl: oembed.author_url || "",
-        width: oembed.width || 1280,
-        height: oembed.height || 720,
+        width,
+        height,
         duration,
         thumbnails,
         streams,
+        hasCaptions,
+        provider,
       });
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "No se pudo consultar YouTube.";
@@ -415,7 +537,7 @@ export function createVideoToolsRouter(): express.Router {
     }
   });
 
-  // 2. TikTok No-Watermark Resolver
+  // 2. TikTok No-Watermark Resolver (TikWM public API + local yt-dlp fallback + TikTok oEmbed)
   router.post("/api/video-tools/tiktok", async (req, res) => {
     try {
       const url = typeof req.body?.url === "string" ? req.body.url.trim() : "";
@@ -437,8 +559,9 @@ export function createVideoToolsRouter(): express.Router {
       let noWatermarkUrl = "";
       let musicUrl = "";
       let musicTitle = "";
+      let provider = "oembed";
 
-      // Try TikTok official oEmbed
+      // Official TikTok oEmbed (fast title/author/cover)
       try {
         const oe = await safeFetch(
           `https://www.tiktok.com/oembed?url=${encodeURIComponent(parsed.toString())}`,
@@ -459,7 +582,7 @@ export function createVideoToolsRouter(): express.Router {
         // Ignore oEmbed failure
       }
 
-      // Try TikWM public no-watermark resolver
+      // Free Tier Engine 1: TikWM public no-watermark resolver
       try {
         const apiUrl = `https://www.tikwm.com/api/?url=${encodeURIComponent(parsed.toString())}&hd=1`;
         const tk = await safeFetch(apiUrl, { method: "GET" }, 12_000);
@@ -489,10 +612,29 @@ export function createVideoToolsRouter(): express.Router {
             if (d.play) noWatermarkUrl = d.play;
             if (d.music) musicUrl = d.music;
             if (d.music_info?.title) musicTitle = d.music_info.title;
+            if (hdVideoUrl || noWatermarkUrl) provider = "tikwm";
           }
         }
       } catch {
-        // Keep oEmbed metadata if resolver rate-limited
+        // Fall through to local yt-dlp backup
+      }
+
+      // Free Tier Engine 2: Local yt-dlp fallback (no watermark by default)
+      const ytDlpReady = await isYtDlpAvailable();
+      if (!hdVideoUrl && !noWatermarkUrl && ytDlpReady) {
+        const info = await runYtDlpJson(parsed.toString());
+        if (info) {
+          provider = "yt-dlp";
+          if (info.title && title === "Video de TikTok") title = info.title;
+          if ((info.uploader || info.channel) && author === "@tiktok") {
+            author = info.uploader || info.channel || "@tiktok";
+          }
+          if (info.thumbnail && !cover) cover = info.thumbnail;
+          if (info.duration && !duration) duration = Math.round(info.duration);
+          // Point back to sourceUrl so download-url executes local yt-dlp cleanly
+          hdVideoUrl = parsed.toString();
+          noWatermarkUrl = parsed.toString();
+        }
       }
 
       res.json({
@@ -506,6 +648,8 @@ export function createVideoToolsRouter(): express.Router {
         musicUrl,
         musicTitle,
         resolvedMedia: Boolean(hdVideoUrl || noWatermarkUrl),
+        useYtDlpFallback: ytDlpReady,
+        provider,
       });
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "No se pudo analizar el enlace de TikTok.";
@@ -513,7 +657,7 @@ export function createVideoToolsRouter(): express.Router {
     }
   });
 
-  // 3. Universal URL Probe (detects direct media or OpenGraph / HTML5 video & audio)
+  // 3. Universal URL Probe (yt-dlp for YouTube/TikTok/Facebook/Instagram/X/+1800 sites + Cobalt self-host + OpenGraph)
   router.post("/api/video-tools/probe-url", async (req, res) => {
     try {
       const url = typeof req.body?.url === "string" ? req.body.url.trim() : "";
@@ -522,8 +666,135 @@ export function createVideoToolsRouter(): express.Router {
         return;
       }
 
-      const { response, finalUrl } = await safeFetch(url, { method: "GET" }, 15_000);
+      const safeParsed = await assertSafeExternalUrl(url);
+      const safeUrlStr = safeParsed.toString();
+
+      // Primary free local engine for known social platforms
+      if (isKnownSocialPlatformUrl(safeUrlStr)) {
+        const ytDlpReady = await isYtDlpAvailable();
+        const info = ytDlpReady ? await runYtDlpJson(safeUrlStr) : null;
+        if (info) {
+          const pageTitle = info.title || info.extractor_key || safeParsed.hostname;
+          const platform = info.extractor_key || safeParsed.hostname;
+          const candidates: Array<{
+            url: string;
+            kind: "video" | "audio" | "image";
+            label: string;
+            mimeType: string;
+            size?: number;
+            useYtDlp?: boolean;
+            mode?: "video" | "audio";
+            provider?: string;
+          }> = [
+            {
+              url: safeUrlStr,
+              kind: "video",
+              label: `Video HD MP4 · ${platform} (yt-dlp local)`,
+              mimeType: "video/mp4",
+              useYtDlp: true,
+              mode: "video",
+              provider: "yt-dlp",
+            },
+            {
+              url: safeUrlStr,
+              kind: "audio",
+              label: `Extraer solo Audio MP3 · ${platform} (yt-dlp + FFmpeg)`,
+              mimeType: "audio/mpeg",
+              useYtDlp: true,
+              mode: "audio",
+              provider: "yt-dlp",
+            },
+          ];
+
+          if (info.thumbnail && /^https?:\/\//i.test(info.thumbnail)) {
+            candidates.push({
+              url: info.thumbnail,
+              kind: "image",
+              label: `Portada / Miniatura (${platform})`,
+              mimeType: "image/jpeg",
+              provider: "yt-dlp",
+            });
+          }
+
+          res.json({
+            title: pageTitle,
+            pageUrl: safeUrlStr,
+            provider: "yt-dlp",
+            platform,
+            duration: info.duration ? Math.round(info.duration) : 0,
+            candidates,
+          });
+          return;
+        }
+
+        // Optional user self-hosted Cobalt backup (COBALT_API_URL)
+        const cobaltVid = await callCobaltFallback(safeUrlStr, { audioOnly: false });
+        if (cobaltVid?.url) {
+          const candidates: Array<{
+            url: string;
+            kind: "video" | "audio" | "image";
+            label: string;
+            mimeType: string;
+            provider?: string;
+          }> = [
+            {
+              url: cobaltVid.url,
+              kind: cobaltVid.kind,
+              label: `Video HD resuelto (Cobalt propio)`,
+              mimeType: cobaltVid.kind === "audio" ? "audio/mpeg" : "video/mp4",
+              provider: "cobalt-selfhost",
+            },
+          ];
+          const cobaltAud = await callCobaltFallback(safeUrlStr, { audioOnly: true });
+          if (cobaltAud?.url) {
+            candidates.push({
+              url: cobaltAud.url,
+              kind: "audio",
+              label: `Audio MP3 resuelto (Cobalt propio)`,
+              mimeType: "audio/mpeg",
+              provider: "cobalt-selfhost",
+            });
+          }
+          res.json({
+            title: cobaltVid.filename || safeParsed.hostname,
+            pageUrl: safeUrlStr,
+            provider: "cobalt-selfhost",
+            candidates,
+          });
+          return;
+        }
+      }
+
+      const { response, finalUrl } = await safeFetch(safeUrlStr, { method: "GET" }, 15_000);
       if (!response.ok) {
+        if (isKnownSocialPlatformUrl(safeUrlStr) && (await isYtDlpAvailable())) {
+          res.json({
+            title: safeParsed.hostname,
+            pageUrl: safeUrlStr,
+            provider: "yt-dlp",
+            candidates: [
+              {
+                url: safeUrlStr,
+                kind: "video",
+                label: "Intentar descarga MP4 con yt-dlp local",
+                mimeType: "video/mp4",
+                useYtDlp: true,
+                mode: "video",
+                provider: "yt-dlp",
+              },
+              {
+                url: safeUrlStr,
+                kind: "audio",
+                label: "Intentar extraer audio MP3 con yt-dlp local",
+                mimeType: "audio/mpeg",
+                useYtDlp: true,
+                mode: "audio",
+                provider: "yt-dlp",
+              },
+            ],
+          });
+          return;
+        }
         res.status(400).json({ error: `El enlace devolvió error HTTP ${response.status}.` });
         return;
       }
@@ -538,6 +809,7 @@ export function createVideoToolsRouter(): express.Router {
         res.json({
           title: fileBase,
           pageUrl: finalUrl,
+          provider: "direct-http",
           candidates: [
             {
               url: finalUrl,
@@ -545,6 +817,7 @@ export function createVideoToolsRouter(): express.Router {
               label: `Archivo directo (${mimeType || directKind})`,
               mimeType: mimeType || (directKind === "video" ? "video/mp4" : directKind === "audio" ? "audio/mpeg" : "image/png"),
               size: contentLength,
+              provider: "direct-http",
             },
           ],
         });
@@ -560,7 +833,7 @@ export function createVideoToolsRouter(): express.Router {
         html.match(/<title[^>]*>([^<]+)<\/title>/i);
       const pageTitle = titleMatch ? decodeHtmlAttr(titleMatch[1]).trim() : new URL(finalUrl).hostname;
 
-      const found = new Map<string, { url: string; kind: "video" | "audio" | "image"; label: string; mimeType: string }>();
+      const found = new Map<string, { url: string; kind: "video" | "audio" | "image"; label: string; mimeType: string; useYtDlp?: boolean; mode?: "video" | "audio"; provider?: string }>();
       const pushCandidate = (rawSrc: string, kind: "video" | "audio" | "image", label: string, mime = "") => {
         try {
           const abs = new URL(decodeHtmlAttr(rawSrc).trim(), finalUrl).toString();
@@ -571,6 +844,7 @@ export function createVideoToolsRouter(): express.Router {
               kind,
               label,
               mimeType: mime || (kind === "video" ? "video/mp4" : kind === "audio" ? "audio/mpeg" : "image/jpeg"),
+              provider: "opengraph-html",
             });
           }
         } catch {
@@ -616,6 +890,7 @@ export function createVideoToolsRouter(): express.Router {
       res.json({
         title: pageTitle,
         pageUrl: finalUrl,
+        provider: "opengraph-html",
         candidates: Array.from(found.values()).slice(0, 12),
       });
     } catch (err: unknown) {
@@ -624,17 +899,65 @@ export function createVideoToolsRouter(): express.Router {
     }
   });
 
-  // 4. Universal Media Downloader Proxy (saves cleanly into Browser IndexedDB or PC)
+  // 4. Universal Media Downloader Proxy (direct stream OR local yt-dlp/FFmpeg OR self-hosted Cobalt)
   router.post("/api/video-tools/download-url", async (req, res) => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "spark-dl-"));
     try {
       const url = typeof req.body?.url === "string" ? req.body.url.trim() : "";
       const filenameHint = typeof req.body?.filename === "string" ? req.body.filename : "";
+      const mode: "video" | "audio" = req.body?.mode === "audio" ? "audio" : "video";
+      const forceYtDlp = req.body?.useYtDlp === true;
       if (!url) {
         res.status(400).json({ error: "Falta la URL de descarga." });
         return;
       }
 
-      const { response, finalUrl } = await safeFetch(url, { method: "GET" }, 35_000);
+      const safeParsed = await assertSafeExternalUrl(url);
+      const safeUrlStr = safeParsed.toString();
+      const shouldUseYtDlp = forceYtDlp || isKnownSocialPlatformUrl(safeUrlStr);
+
+      if (shouldUseYtDlp) {
+        try {
+          const downloaded = await runYtDlpDownload(safeUrlStr, tmpDir, {
+            mode,
+            maxBytes: MAX_FETCH_BYTES,
+          });
+          const buf = await fs.readFile(downloaded.filePath);
+          const ext = path.extname(downloaded.filename) || (mode === "audio" ? ".mp3" : ".mp4");
+          const finalName = `${sanitizeFilename(filenameHint || downloaded.filename.replace(/\.[^.]+$/, ""), "descarga")}${ext}`;
+          res.setHeader("Content-Type", downloaded.mimeType);
+          res.setHeader("X-Media-Name", encodeURIComponent(finalName));
+          res.setHeader("X-Media-Kind", mode === "audio" ? "audio" : "video");
+          res.setHeader("X-Provider", "yt-dlp");
+          res.setHeader("Content-Disposition", `attachment; filename="${finalName}"`);
+          res.send(buf);
+          return;
+        } catch (ytErr) {
+          // Try optional self-hosted Cobalt fallback before surfacing error
+          const cobalt = await callCobaltFallback(safeUrlStr, { audioOnly: mode === "audio" });
+          if (cobalt?.url) {
+            const cRes = await safeFetch(cobalt.url, { method: "GET" }, 35_000);
+            if (cRes.response.ok) {
+              const cMime = (cRes.response.headers.get("content-type") || (mode === "audio" ? "audio/mpeg" : "video/mp4")).split(";")[0].trim();
+              const cBuf = await readResponseBufferLimited(cRes.response, MAX_FETCH_BYTES);
+              const cExt = mode === "audio" ? ".mp3" : ".mp4";
+              const cName = `${sanitizeFilename(filenameHint || cobalt.filename || "descarga", "descarga")}${cExt}`;
+              res.setHeader("Content-Type", cMime);
+              res.setHeader("X-Media-Name", encodeURIComponent(cName));
+              res.setHeader("X-Media-Kind", mode === "audio" ? "audio" : "video");
+              res.setHeader("X-Provider", "cobalt-selfhost");
+              res.setHeader("Content-Disposition", `attachment; filename="${cName}"`);
+              res.send(cBuf);
+              return;
+            }
+          }
+          const ytMsg = ytErr instanceof Error ? ytErr.message : "yt-dlp no pudo descargar este enlace.";
+          res.status(502).json({ error: ytMsg });
+          return;
+        }
+      }
+
+      const { response, finalUrl } = await safeFetch(safeUrlStr, { method: "GET" }, 35_000);
       if (!response.ok) {
         res.status(502).json({ error: `No se pudo descargar desde origen (HTTP ${response.status}).` });
         return;
@@ -667,11 +990,14 @@ export function createVideoToolsRouter(): express.Router {
       res.setHeader("Content-Type", mimeType);
       res.setHeader("X-Media-Name", encodeURIComponent(finalName));
       res.setHeader("X-Media-Kind", guessMediaKind(mimeType, finalName));
+      res.setHeader("X-Provider", "direct-http");
       res.setHeader("Content-Disposition", `attachment; filename="${finalName}"`);
       res.send(buf);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "Error descargando el archivo.";
       res.status(500).json({ error: msg });
+    } finally {
+      await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
     }
   });
 
@@ -691,9 +1017,19 @@ export function createVideoToolsRouter(): express.Router {
       let baseName = req.file?.originalname?.replace(/\.[^.]+$/, "") || "audio-extraido";
 
       if (!inputPath && url) {
-        inputPath = path.join(tmpDir, "source.bin");
-        await downloadUrlToFile(url, inputPath);
-        baseName = new URL(url).pathname.split("/").pop()?.replace(/\.[^.]+$/, "") || "audio-extraido";
+        const safeParsed = await assertSafeExternalUrl(url);
+        if (isKnownSocialPlatformUrl(safeParsed.toString())) {
+          const downloaded = await runYtDlpDownload(safeParsed.toString(), tmpDir, {
+            mode: trimStart > 0 || trimDuration > 0 ? "video" : "audio",
+            maxBytes: MAX_UPLOAD_BYTES,
+          });
+          inputPath = downloaded.filePath;
+          baseName = downloaded.filename.replace(/\.[^.]+$/, "") || "audio-extraido";
+        } else {
+          inputPath = path.join(tmpDir, "source.bin");
+          await downloadUrlToFile(safeParsed.toString(), inputPath);
+          baseName = safeParsed.pathname.split("/").pop()?.replace(/\.[^.]+$/, "") || "audio-extraido";
+        }
       }
       if (!inputPath) {
         res.status(400).json({ error: "Sube un video/audio o indica una URL directa." });
@@ -755,9 +1091,19 @@ export function createVideoToolsRouter(): express.Router {
       let baseName = req.file?.originalname?.replace(/\.[^.]+$/, "") || "video-limpio";
 
       if (!inputPath && url) {
-        inputPath = path.join(tmpDir, "source.mp4");
-        await downloadUrlToFile(url, inputPath);
-        baseName = "video-limpio";
+        const safeParsed = await assertSafeExternalUrl(url);
+        if (isKnownSocialPlatformUrl(safeParsed.toString())) {
+          const downloaded = await runYtDlpDownload(safeParsed.toString(), tmpDir, {
+            mode: "video",
+            maxBytes: MAX_UPLOAD_BYTES,
+          });
+          inputPath = downloaded.filePath;
+          baseName = downloaded.filename.replace(/\.[^.]+$/, "") || "video-limpio";
+        } else {
+          inputPath = path.join(tmpDir, "source.mp4");
+          await downloadUrlToFile(safeParsed.toString(), inputPath);
+          baseName = "video-limpio";
+        }
       }
       if (!inputPath) {
         res.status(400).json({ error: "Sube un clip o selecciona uno de tu Biblioteca de Assets." });
@@ -848,26 +1194,52 @@ export function createVideoToolsRouter(): express.Router {
     const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "spark-transcribe-"));
     const uploadedPath = req.file?.path;
     try {
-      const audioAi = getAudioAiClient();
-      const textAi = getTextAiClient();
-      if (!audioAi) {
-        res.status(503).json({
-          error: "El transcriptor IA requiere GEMINI_API_KEY configurada en Ajustes > Secrets.",
-        });
-        return;
-      }
-
       const url = typeof req.body?.url === "string" ? req.body.url.trim() : "";
       const language = typeof req.body?.language === "string" && req.body.language.trim() ? req.body.language.trim() : "español";
       const includeSubtitles = req.body?.includeSubtitles !== "false" && req.body?.includeSubtitles !== false;
 
       let inputPath = uploadedPath || "";
       if (!inputPath && url) {
-        inputPath = path.join(tmpDir, "input.bin");
-        await downloadUrlToFile(url, inputPath);
+        const safeParsed = await assertSafeExternalUrl(url);
+        const safeUrlStr = safeParsed.toString();
+
+        // Zero-quota free tier: try native/auto captions from YouTube/TikTok before using Gemini tokens
+        if (isKnownSocialPlatformUrl(safeUrlStr)) {
+          const freeSubs = await runYtDlpSubtitles(safeUrlStr, tmpDir, language);
+          if (freeSubs) {
+            const lastEnd = freeSubs.cues[freeSubs.cues.length - 1]?.end || 0;
+            res.json({
+              text: freeSubs.text,
+              srt: includeSubtitles ? freeSubs.srt : "",
+              cues: includeSubtitles ? freeSubs.cues : [],
+              duration: lastEnd,
+              language,
+              provider: "yt-dlp-captions",
+            });
+            return;
+          }
+          const downloaded = await runYtDlpDownload(safeUrlStr, tmpDir, {
+            mode: "audio",
+            maxBytes: MAX_UPLOAD_BYTES,
+          });
+          inputPath = downloaded.filePath;
+        } else {
+          inputPath = path.join(tmpDir, "input.bin");
+          await downloadUrlToFile(safeUrlStr, inputPath);
+        }
       }
       if (!inputPath) {
         res.status(400).json({ error: "Sube un audio o video, o elige un archivo de tu Biblioteca de Assets." });
+        return;
+      }
+
+      const audioAi = getAudioAiClient();
+      const textAi = getTextAiClient();
+      if (!audioAi) {
+        res.status(503).json({
+          error:
+            "Este enlace no tenía subtítulos gratuitos disponibles y la transcripción IA requiere GEMINI_API_KEY en Ajustes > Secrets.",
+        });
         return;
       }
 
@@ -993,6 +1365,7 @@ export function createVideoToolsRouter(): express.Router {
         cues,
         duration: meta.duration,
         language,
+        provider: "gemini-transcribe",
       });
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "Error transcribiendo el audio o video.";

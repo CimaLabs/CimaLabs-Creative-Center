@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import {
   Archive,
   ArrowRight,
@@ -24,6 +24,7 @@ import {
   Plug,
   Plus,
   Scissors,
+  Search,
   Sparkles,
   Sun,
   Trash2,
@@ -209,23 +210,39 @@ function SceneMiniPreview({ project }: { project: StudioProject }) {
 
 const TEMPLATE_FILTERS: { id: "todas" | TemplateTag; label: string }[] = [
   { id: "todas", label: "Todas" },
+  { id: "tiktok", label: "TikTok" },
+  { id: "instagram", label: "Instagram" },
   { id: "ecommerce", label: "E-commerce y Dropshipping" },
-  { id: "noticias", label: "Noticias" },
+  { id: "noticias", label: "Noticias Virales" },
+  { id: "web", label: "Páginas Web" },
+  { id: "blog", label: "Blog" },
   { id: "curiosidades", label: "Curiosidades" },
   { id: "trivias", label: "Trivias" },
-  { id: "blog", label: "Blog y Web" },
   { id: "redes", label: "Redes" },
   { id: "video", label: "Reels y Video" },
 ];
 
 const ECOM_SUB_FILTERS: { id: TemplateTag; label: string }[] = [
   { id: "ecommerce", label: "Todo E-commerce" },
+  { id: "dropshipping", label: "Dropshipping Ads" },
   { id: "producto-pagina", label: "Página de producto" },
   { id: "producto-post", label: "Post de producto" },
   { id: "producto-historia", label: "Historia / Reel" },
   { id: "producto-web", label: "Web de producto" },
   { id: "producto-review", label: "Review / Reseñas" },
 ];
+
+type TemplateAspectFilter = "all" | "vertical" | "square" | "portrait" | "wide";
+
+function matchAspectRatio(w: number, h: number, filter: TemplateAspectFilter): boolean {
+  if (filter === "all") return true;
+  const r = w / Math.max(1, h);
+  if (filter === "vertical") return r <= 0.72;
+  if (filter === "portrait") return r > 0.72 && r < 0.92;
+  if (filter === "square") return r >= 0.92 && r <= 1.12;
+  if (filter === "wide") return r > 1.12;
+  return true;
+}
 
 const NAV_ITEMS: { id: DashboardTab; label: string; icon: typeof Home }[] = [
   { id: "inicio", label: "Inicio", icon: Home },
@@ -312,6 +329,9 @@ export function DashboardView({
   >("projects");
   const [videoToolsReq, setVideoToolsReq] = useState<VideoToolsInitialRequest | null>(null);
   const [templateFilter, setTemplateFilter] = useState<"todas" | TemplateTag>("todas");
+  const [templateQuery, setTemplateQuery] = useState("");
+  const [templateAspectFilter, setTemplateAspectFilter] = useState<TemplateAspectFilter>("all");
+  const [templateVisibleCount, setTemplateVisibleCount] = useState(24);
   const [assignEcoId, setAssignEcoId] = useState<string>("");
   const [modelCategory, setModelCategory] = useState<"todos" | FreeModelCategory>("todos");
 
@@ -361,11 +381,45 @@ export function DashboardView({
   const matchTemplateFilter = (tag?: TemplateTag, category?: ProjectCategory) => {
     if (templateFilter === "todas") return true;
     if (templateFilter === "ecommerce") return isEcommerceTag(tag);
+    if (templateFilter === "web") return tag === "web" || tag === "producto-web";
     return tag === templateFilter || category === templateFilter;
   };
 
-  const hubTemplates = TEMPLATES.filter((t) => matchTemplateFilter(t.tag, t.category));
-  const filteredUserTemplates = userTemplates.filter((u) => matchTemplateFilter(u.tag, u.category));
+  const normalizedTplQuery = templateQuery.trim().toLowerCase();
+
+  const hubTemplates = useMemo(
+    () =>
+      TEMPLATES.filter((t) => {
+        if (!matchTemplateFilter(t.tag, t.category)) return false;
+        if (!matchAspectRatio(t.width, t.height, templateAspectFilter)) return false;
+        if (normalizedTplQuery) {
+          const hay = `${t.name} ${t.formatLabel} ${t.tag || ""} ${t.category}`.toLowerCase();
+          if (!hay.includes(normalizedTplQuery)) return false;
+        }
+        return true;
+      }),
+    [templateFilter, templateAspectFilter, normalizedTplQuery] // eslint-disable-line react-hooks/exhaustive-deps
+  );
+
+  const visibleHubTemplates = hubTemplates.slice(0, templateVisibleCount);
+
+  const templatePreviewMap = useMemo(() => {
+    const map = new Map<string, StudioProject>();
+    for (const tpl of TEMPLATES) {
+      map.set(tpl.id, tpl.build());
+    }
+    return map;
+  }, []);
+
+  const filteredUserTemplates = userTemplates.filter((u) => {
+    if (!matchTemplateFilter(u.tag, u.category)) return false;
+    if (!matchAspectRatio(u.project.width, u.project.height, templateAspectFilter)) return false;
+    if (normalizedTplQuery) {
+      const hay = `${u.name} ${u.description || ""} ${u.formatLabel} ${u.tag}`.toLowerCase();
+      if (!hay.includes(normalizedTplQuery)) return false;
+    }
+    return true;
+  });
   const showEcomSubFilters = isEcommerceTag(templateFilter === "todas" ? undefined : templateFilter);
 
   const visibleModels =
@@ -946,7 +1000,7 @@ export function DashboardView({
                     Centro de plantillas
                   </h1>
                   <p className="text-sm text-muted-foreground">
-                    Plantillas reutilizables para noticias, notas de curiosidades, trivias interactivas, artículos de blog, redes sociales y reels.
+                    Biblioteca de {TEMPLATES.length} plantillas listas para TikTok, Instagram, E-commerce y Dropshipping, canales de noticias virales, páginas web, blogs, curiosidades y trivias.
                   </p>
                 </div>
 
@@ -969,6 +1023,50 @@ export function DashboardView({
                 )}
               </div>
 
+              {/* Search & Format Toolbar */}
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="relative min-w-[240px] flex-1 max-w-md">
+                  <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
+                  <input
+                    type="search"
+                    value={templateQuery}
+                    onChange={(e) => {
+                      setTemplateQuery(e.target.value);
+                      setTemplateVisibleCount(24);
+                    }}
+                    placeholder="Buscar por TikTok, dropshipping, noticia, oferta, hero web…"
+                    className="h-9 w-full rounded-lg border border-border bg-card pr-3 pl-9 text-xs text-foreground placeholder:text-muted-foreground/75 outline-none focus:border-brand"
+                  />
+                </div>
+                <div className="flex flex-wrap items-center gap-1 rounded-lg border border-border bg-card p-0.5">
+                  {(
+                    [
+                      { id: "all", label: "Todos" },
+                      { id: "vertical", label: "9:16" },
+                      { id: "portrait", label: "4:5" },
+                      { id: "square", label: "1:1" },
+                      { id: "wide", label: "16:9 / Web" },
+                    ] as const
+                  ).map((af) => (
+                    <button
+                      key={af.id}
+                      type="button"
+                      onClick={() => {
+                        setTemplateAspectFilter(af.id);
+                        setTemplateVisibleCount(24);
+                      }}
+                      className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors whitespace-nowrap ${
+                        templateAspectFilter === af.id
+                          ? "bg-elevated text-foreground shadow-xs"
+                          : "text-muted-foreground hover:text-foreground"
+                      }`}
+                    >
+                      {af.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
               <div className="space-y-2.5">
                 <div className="flex flex-wrap items-center gap-1.5">
                   {TEMPLATE_FILTERS.map((f) => {
@@ -981,12 +1079,17 @@ export function DashboardView({
                         ? TEMPLATES.length
                         : f.id === "ecommerce"
                           ? TEMPLATES.filter((t) => isEcommerceTag(t.tag)).length
-                          : TEMPLATES.filter((t) => t.tag === f.id || t.category === f.id).length;
+                          : f.id === "web"
+                            ? TEMPLATES.filter((t) => t.tag === "web" || t.tag === "producto-web").length
+                            : TEMPLATES.filter((t) => t.tag === f.id || t.category === f.id).length;
                     return (
                       <button
                         key={f.id}
                         type="button"
-                        onClick={() => setTemplateFilter(f.id)}
+                        onClick={() => {
+                          setTemplateFilter(f.id);
+                          setTemplateVisibleCount(24);
+                        }}
                         className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
                           isActive
                             ? "border-brand bg-brand text-brand-foreground"
@@ -1018,7 +1121,10 @@ export function DashboardView({
                         <button
                           key={sub.id}
                           type="button"
-                          onClick={() => setTemplateFilter(sub.id)}
+                          onClick={() => {
+                            setTemplateFilter(sub.id);
+                            setTemplateVisibleCount(24);
+                          }}
                           className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap ${
                             active
                               ? "bg-card text-brand shadow-xs"
@@ -1130,61 +1236,113 @@ export function DashboardView({
                 </div>
               )}
 
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-                {hubTemplates.map((tpl) => {
-                  const previewProj = tpl.build();
-                  const badgeKey = tpl.tag || tpl.category;
-                  const badgeText = TEMPLATE_TAG_LABELS[badgeKey] || badgeKey;
-                  return (
-                    <div
-                      key={tpl.id}
-                      className="group flex flex-col overflow-hidden rounded-xl border border-border bg-card text-left transition-colors hover:border-brand/60"
-                    >
-                      <div className="relative flex h-44 w-full items-center justify-center overflow-hidden bg-stage p-4">
-                        <button
-                          type="button"
-                          onClick={() => handleTemplate(tpl, assignEcoId || undefined)}
-                          className="flex h-full w-full items-center justify-center"
+              <div className="flex items-center justify-between text-xs text-muted-foreground tabular-nums">
+                <span>
+                  Mostrando {visibleHubTemplates.length} de {hubTemplates.length} plantillas
+                </span>
+                {(templateQuery || templateAspectFilter !== "all" || templateFilter !== "todas") && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTemplateQuery("");
+                      setTemplateAspectFilter("all");
+                      setTemplateFilter("todas");
+                      setTemplateVisibleCount(24);
+                    }}
+                    className="font-semibold text-brand hover:underline"
+                  >
+                    Limpiar filtros
+                  </button>
+                )}
+              </div>
+
+              {hubTemplates.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-border-strong bg-stage/50 px-6 py-12 text-center">
+                  <p className="text-sm font-semibold text-foreground">
+                    No encontramos plantillas con esos filtros
+                  </p>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    Prueba otro término o cambia el formato / categoría.
+                  </p>
+                </div>
+              ) : (
+                <>
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                    {visibleHubTemplates.map((tpl) => {
+                      const previewProj = templatePreviewMap.get(tpl.id) || tpl.build();
+                      const badgeKey = tpl.tag || tpl.category;
+                      const badgeText = TEMPLATE_TAG_LABELS[badgeKey] || badgeKey;
+                      return (
+                        <div
+                          key={tpl.id}
+                          className="group flex flex-col overflow-hidden rounded-xl border border-border bg-card text-left transition-colors hover:border-brand/60"
                         >
-                          <SceneMiniPreview project={previewProj} />
-                        </button>
-                        <span className="absolute top-2.5 right-2.5 rounded-md bg-black/70 px-2 py-0.5 text-[10px] font-semibold text-white backdrop-blur-xs">
-                          {badgeText}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setPreviewProject(previewProj);
-                          }}
-                          title="Vista previa en pantalla completa"
-                          className="absolute right-2.5 bottom-2.5 flex items-center gap-1 rounded-full border border-white/20 bg-black/75 px-2.5 py-1 text-[10px] font-semibold text-white opacity-0 backdrop-blur-xs transition-opacity hover:bg-brand group-hover:opacity-100"
-                        >
-                          <Play className="size-3" />
-                          Vista previa
-                        </button>
-                      </div>
+                          <div className="relative flex h-44 w-full items-center justify-center overflow-hidden bg-stage p-4">
+                            <button
+                              type="button"
+                              onClick={() => handleTemplate(tpl, assignEcoId || undefined)}
+                              className="flex h-full w-full items-center justify-center"
+                            >
+                              <SceneMiniPreview project={previewProj} />
+                            </button>
+                            <span className="absolute top-2.5 right-2.5 rounded-md bg-black/75 px-2 py-0.5 text-[10px] font-semibold text-white backdrop-blur-xs">
+                              {badgeText}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setPreviewProject(tpl.build());
+                              }}
+                              title="Vista previa en pantalla completa"
+                              className="absolute right-2.5 bottom-2.5 flex items-center gap-1 rounded-full border border-white/20 bg-black/75 px-2.5 py-1 text-[10px] font-semibold text-white opacity-0 backdrop-blur-xs transition-opacity hover:bg-brand group-hover:opacity-100"
+                            >
+                              <Play className="size-3" />
+                              Vista previa
+                            </button>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleTemplate(tpl, assignEcoId || undefined)}
+                            className="border-t border-border px-4 py-3 text-left"
+                          >
+                            <div className="truncate text-sm font-semibold text-foreground group-hover:text-brand">
+                              {tpl.name}
+                            </div>
+                            <div className="mt-0.5 flex items-center gap-1.5 font-mono text-[11px] text-muted-foreground tabular-nums">
+                              <span>{tpl.formatLabel}</span>
+                              <span aria-hidden="true">·</span>
+                              <span className="font-sans">
+                                {previewProj.scenes.length}{" "}
+                                {tpl.category === "video" ? "esc." : "pág."}
+                              </span>
+                            </div>
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {hubTemplates.length > visibleHubTemplates.length && (
+                    <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
                       <button
                         type="button"
-                        onClick={() => handleTemplate(tpl, assignEcoId || undefined)}
-                        className="border-t border-border px-4 py-3 text-left"
+                        onClick={() => setTemplateVisibleCount((c) => c + 24)}
+                        className="h-10 rounded-lg border border-border-strong bg-card px-5 text-xs font-semibold text-foreground transition-colors hover:border-brand hover:text-brand"
                       >
-                        <div className="truncate text-sm font-semibold text-foreground group-hover:text-brand">
-                          {tpl.name}
-                        </div>
-                        <div className="mt-0.5 flex items-center gap-1.5 font-mono text-[11px] text-muted-foreground tabular-nums">
-                          <span>{tpl.formatLabel}</span>
-                          <span aria-hidden="true">·</span>
-                          <span className="font-sans">
-                            {previewProj.scenes.length}{" "}
-                            {tpl.category === "video" ? "esc." : "pág."}
-                          </span>
-                        </div>
+                        Cargar 24 más (restan {hubTemplates.length - visibleHubTemplates.length})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setTemplateVisibleCount(hubTemplates.length)}
+                        className="h-10 rounded-lg px-4 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
+                      >
+                        Mostrar todas ({hubTemplates.length})
                       </button>
                     </div>
-                  );
-                })}
-              </div>
+                  )}
+                </>
+              )}
             </section>
           )}
 

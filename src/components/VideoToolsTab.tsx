@@ -3,6 +3,8 @@ import {
   ArrowRight,
   AudioLines,
   Check,
+  ChevronDown,
+  ChevronUp,
   Copy,
   Database,
   Download,
@@ -13,6 +15,7 @@ import {
   Film,
   Globe,
   Image as ImageIcon,
+  Info,
   Link2,
   Loader2,
   Music,
@@ -59,6 +62,33 @@ export type VideoToolsInitialRequest = {
   key: number;
 };
 
+type FreeTierProviderStatus = {
+  id: string;
+  name: string;
+  kind: "binary" | "public-api" | "optional-selfhost" | "ai-api";
+  role: string;
+  freeTier: string;
+  requiresKey: boolean;
+  envVar?: string;
+  licenseOrSource: string;
+  supportedPlatforms: string[];
+  fallbackOrder: number;
+  notes: string;
+  available: boolean;
+  version: string | null;
+};
+
+type ProvidersStatusPayload = {
+  checkedAt: number;
+  summary: {
+    ytDlp: string | null;
+    ffmpeg: string | null;
+    cobaltConfigured: boolean;
+    geminiConfigured: boolean;
+  };
+  providers: FreeTierProviderStatus[];
+};
+
 type YouTubeResult = {
   videoId: string;
   canonicalUrl: string;
@@ -70,7 +100,17 @@ type YouTubeResult = {
   height: number;
   duration: number;
   thumbnails: Array<{ label: string; url: string }>;
-  streams: Array<{ label: string; url: string; mimeType: string; kind: "video" | "audio" }>;
+  streams: Array<{
+    label: string;
+    url: string;
+    mimeType: string;
+    kind: "video" | "audio";
+    useYtDlp?: boolean;
+    mode?: "video" | "audio";
+    provider?: string;
+  }>;
+  hasCaptions?: boolean;
+  provider?: string;
 };
 
 type TikTokResult = {
@@ -84,6 +124,8 @@ type TikTokResult = {
   musicUrl: string;
   musicTitle: string;
   resolvedMedia: boolean;
+  useYtDlpFallback?: boolean;
+  provider?: string;
 };
 
 type ProbeCandidate = {
@@ -92,6 +134,9 @@ type ProbeCandidate = {
   label: string;
   mimeType: string;
   size?: number;
+  useYtDlp?: boolean;
+  mode?: "video" | "audio";
+  provider?: string;
 };
 
 type TranscriptCue = {
@@ -176,6 +221,8 @@ export function VideoToolsTab({
   onNotify: (msg: string) => void;
 }) {
   const [activeTool, setActiveTool] = useState<VideoToolKey>("youtube");
+  const [providersOpen, setProvidersOpen] = useState(false);
+  const [providersStatus, setProvidersStatus] = useState<ProvidersStatusPayload | null>(null);
 
   // Shared Biblioteca de Assets state
   const [assets, setAssets] = useState<MediaAsset[]>([]);
@@ -243,6 +290,7 @@ export function VideoToolsTab({
   const [trSrt, setTrSrt] = useState("");
   const [trCues, setTrCues] = useState<TranscriptCue[]>([]);
   const [trDuration, setTrDuration] = useState(0);
+  const [trProvider, setTrProvider] = useState<string>("");
   const [trCopied, setTrCopied] = useState(false);
 
   const refreshAssets = useCallback(async () => {
@@ -265,6 +313,21 @@ export function VideoToolsTab({
   useEffect(() => {
     refreshAssets();
   }, [refreshAssets]);
+
+  useEffect(() => {
+    let alive = true;
+    fetch("/api/video-tools/providers")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (alive && data && Array.isArray(data.providers)) {
+          setProvidersStatus(data as ProvidersStatusPayload);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (!initialRequest) return;
@@ -352,12 +415,18 @@ export function VideoToolsTab({
       url: string,
       filenameHint: string,
       hintKind?: "video" | "audio" | "image",
-      triggerBrowserDownload = false
+      triggerBrowserDownload = false,
+      opts?: { mode?: "video" | "audio"; useYtDlp?: boolean }
     ) => {
       const res = await fetch("/api/video-tools/download-url", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url, filename: filenameHint }),
+        body: JSON.stringify({
+          url,
+          filename: filenameHint,
+          mode: opts?.mode || (hintKind === "audio" ? "audio" : "video"),
+          useYtDlp: Boolean(opts?.useYtDlp),
+        }),
       });
       if (!res.ok) {
         const errData = (await res.json().catch(() => ({}))) as { error?: string };
@@ -641,7 +710,12 @@ export function VideoToolsTab({
       setTrSrt(data.srt || "");
       setTrCues(Array.isArray(data.cues) ? data.cues : []);
       setTrDuration(Number(data.duration) || 8);
-      onNotify("Transcripción generada correctamente.");
+      setTrProvider(typeof data.provider === "string" ? data.provider : "");
+      onNotify(
+        data.provider === "yt-dlp-captions"
+          ? "Subtítulos gratuitos extraídos sin consumir cuota IA."
+          : "Transcripción generada correctamente."
+      );
     } catch (err: unknown) {
       onNotify(err instanceof Error ? err.message : "No se pudo transcribir.");
     } finally {
@@ -830,25 +904,106 @@ export function VideoToolsTab({
         <div className="space-y-1">
           <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-brand">
             <Wand2 className="size-3.5" />
-            Suite multimedia · Procesado real FFmpeg + IA
+            Suite multimedia · yt-dlp + FFmpeg + IA
           </div>
           <h1 className="text-2xl font-bold tracking-tight text-foreground md:text-3xl">
             Video Tools
           </h1>
           <p className="text-sm text-muted-foreground">
-            Extrae recursos de YouTube, separa audio, limpia marcas de agua de TikTok, descarga desde enlaces y transcribe audio o video directo a tu Biblioteca de Assets.
+            Descarga desde YouTube, TikTok sin marca, Facebook, Instagram o X; extrae audio, limpia marcas de agua y transcribe directo a tu Biblioteca de Assets.
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={onOpenAssetsTab}
-          className="flex h-9 items-center gap-2 rounded-lg border border-border bg-card px-3.5 text-xs font-semibold text-foreground transition-colors hover:border-brand/60 hover:bg-elevated"
-        >
-          <Database className="size-3.5 text-brand" />
-          Abrir Biblioteca de Assets ({assets.length})
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setProvidersOpen((v) => !v)}
+            className="flex h-9 items-center gap-2 rounded-lg border border-border bg-card px-3.5 text-xs font-semibold text-foreground transition-colors hover:border-brand/60 hover:bg-elevated"
+          >
+            <Info className="size-3.5 text-brand" />
+            Proveedores gratuitos
+            {providersOpen ? (
+              <ChevronUp className="size-3.5 text-muted-foreground" />
+            ) : (
+              <ChevronDown className="size-3.5 text-muted-foreground" />
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={onOpenAssetsTab}
+            className="flex h-9 items-center gap-2 rounded-lg border border-border bg-card px-3.5 text-xs font-semibold text-foreground transition-colors hover:border-brand/60 hover:bg-elevated"
+          >
+            <Database className="size-3.5 text-brand" />
+            Biblioteca de Assets ({assets.length})
+          </button>
+        </div>
       </div>
+
+      {/* Collapsible Free-Tier Providers Documentation Panel */}
+      {providersOpen && (
+        <section className="space-y-3 rounded-2xl border border-border bg-card p-5">
+          <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-border pb-3">
+            <div>
+              <h2 className="text-sm font-bold text-foreground">
+                Motores de capa gratuita instalados y documentados
+              </h2>
+              <p className="text-xs text-muted-foreground">
+                Resumen en vivo desde <span className="font-mono text-foreground">/api/video-tools/providers</span> · Guía técnica en <span className="font-mono text-foreground">FREE_TIER_UTILITIES.md</span> y <span className="font-mono text-foreground">server/freeTierProviders.ts</span>
+              </p>
+            </div>
+            {providersStatus && (
+              <div className="font-mono text-[11px] text-muted-foreground">
+                yt-dlp {providersStatus.summary.ytDlp || "no detectado"} · FFmpeg {providersStatus.summary.ffmpeg || "no detectado"}
+              </div>
+            )}
+          </div>
+
+          {!providersStatus ? (
+            <div className="py-4 text-xs text-muted-foreground">
+              Consultando estado de los motores locales…
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+              {providersStatus.providers.map((p) => (
+                <div
+                  key={p.id}
+                  className="space-y-1.5 rounded-xl border border-border bg-elevated/50 p-3.5"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="text-xs font-bold text-foreground">
+                      {p.name}
+                      {p.version ? (
+                        <span className="ml-1.5 font-mono text-[10px] font-normal text-muted-foreground">
+                          v{p.version}
+                        </span>
+                      ) : null}
+                    </div>
+                    <span
+                      className={`shrink-0 text-[10px] font-semibold uppercase tracking-wide ${
+                        p.available ? "text-emerald-600 dark:text-emerald-400" : "text-muted-foreground"
+                      }`}
+                    >
+                      {p.available
+                        ? "Listo"
+                        : p.kind === "optional-selfhost"
+                          ? "Opcional"
+                          : "Requiere clave"}
+                    </span>
+                  </div>
+                  <p className="text-[11px] leading-snug text-foreground/90">{p.role}</p>
+                  <div className="text-[11px] text-muted-foreground">
+                    Capa gratuita: <span className="font-medium text-foreground">{p.freeTier}</span>
+                  </div>
+                  <div className="text-[10px] text-muted-foreground">
+                    {p.supportedPlatforms.join(" · ")}
+                    {p.envVar ? ` · Variable: ${p.envVar}` : ""}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
 
       {/* Tool Tabs */}
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
@@ -943,6 +1098,8 @@ export function VideoToolsTab({
                         </div>
                         <div className="font-mono text-[11px] text-muted-foreground">
                           ID: {ytResult.videoId} · {ytResult.width}×{ytResult.height}
+                          {ytResult.provider ? ` · Motor: ${ytResult.provider}` : ""}
+                          {ytResult.hasCaptions ? " · Subtítulos gratis disponibles" : ""}
                         </div>
                       </div>
                       <div className="flex flex-wrap gap-2">
@@ -1049,8 +1206,10 @@ export function VideoToolsTab({
                                   try {
                                     await downloadRemoteViaProxyToLibrary(
                                       st.url,
-                                      `${ytResult.title.slice(0, 32)}.${st.kind === "audio" ? "m4a" : "mp4"}`,
-                                      st.kind
+                                      `${ytResult.title.slice(0, 32)}.${st.kind === "audio" ? "mp3" : "mp4"}`,
+                                      st.kind,
+                                      false,
+                                      { mode: st.mode || st.kind, useYtDlp: st.useYtDlp }
                                     );
                                   } catch (err: unknown) {
                                     onNotify(err instanceof Error ? err.message : "El stream remoto expiró o fue bloqueado.");
@@ -1070,9 +1229,10 @@ export function VideoToolsTab({
                                   try {
                                     await downloadRemoteViaProxyToLibrary(
                                       st.url,
-                                      `${ytResult.title.slice(0, 32)}.${st.kind === "audio" ? "m4a" : "mp4"}`,
+                                      `${ytResult.title.slice(0, 32)}.${st.kind === "audio" ? "mp3" : "mp4"}`,
                                       st.kind,
-                                      true
+                                      true,
+                                      { mode: st.mode || st.kind, useYtDlp: st.useYtDlp }
                                     );
                                   } catch (err: unknown) {
                                     onNotify(err instanceof Error ? err.message : "No se pudo descargar.");
@@ -1186,7 +1346,7 @@ export function VideoToolsTab({
                       type="url"
                       value={audioDirectUrl}
                       onChange={(e) => setAudioDirectUrl(e.target.value)}
-                      placeholder="https://.../clip.mp4"
+                      placeholder="https://... (MP4 directo, YouTube, TikTok, Facebook o Instagram)"
                       className="h-9 w-full rounded-lg border border-border bg-elevated px-3 text-xs text-foreground outline-none focus:border-brand"
                     />
                   )}
@@ -1400,6 +1560,7 @@ export function VideoToolsTab({
                           <div className="text-xs text-muted-foreground">
                             Autor: <span className="font-medium text-foreground">{tiktokResult.author}</span>
                             {tiktokResult.duration > 0 && ` · ${tiktokResult.duration}s`}
+                            {tiktokResult.provider ? ` · Motor: ${tiktokResult.provider}` : ""}
                           </div>
                           {tiktokResult.musicTitle && (
                             <div className="text-[11px] text-muted-foreground">
@@ -1409,16 +1570,23 @@ export function VideoToolsTab({
                         </div>
                       </div>
 
-                      {tiktokResult.resolvedMedia ? (
+                      {tiktokResult.resolvedMedia || tiktokResult.useYtDlpFallback ? (
                         <div className="flex flex-wrap gap-2 pt-1">
                           <button
                             type="button"
                             onClick={async () => {
                               try {
                                 await downloadRemoteViaProxyToLibrary(
-                                  tiktokResult.hdVideoUrl || tiktokResult.noWatermarkUrl,
+                                  tiktokResult.hdVideoUrl || tiktokResult.noWatermarkUrl || tiktokResult.sourceUrl,
                                   `${tiktokResult.title.slice(0, 30)}-tiktok-limpio.mp4`,
-                                  "video"
+                                  "video",
+                                  false,
+                                  {
+                                    mode: "video",
+                                    useYtDlp:
+                                      tiktokResult.provider === "yt-dlp" ||
+                                      (!tiktokResult.hdVideoUrl && !tiktokResult.noWatermarkUrl),
+                                  }
                                 );
                               } catch (err: unknown) {
                                 onNotify(err instanceof Error ? err.message : "No se pudo guardar el video.");
@@ -1429,15 +1597,17 @@ export function VideoToolsTab({
                             <Database className="size-3.5" />
                             Guardar Video sin Marca en Assets
                           </button>
-                          {tiktokResult.musicUrl && (
+                          {(tiktokResult.musicUrl || tiktokResult.useYtDlpFallback) && (
                             <button
                               type="button"
                               onClick={async () => {
                                 try {
                                   await downloadRemoteViaProxyToLibrary(
-                                    tiktokResult.musicUrl,
+                                    tiktokResult.musicUrl || tiktokResult.sourceUrl,
                                     `${tiktokResult.musicTitle || "audio-tiktok"}.mp3`,
-                                    "audio"
+                                    "audio",
+                                    false,
+                                    { mode: "audio", useYtDlp: !tiktokResult.musicUrl }
                                   );
                                 } catch (err: unknown) {
                                   onNotify(err instanceof Error ? err.message : "No se pudo guardar el audio.");
@@ -1446,7 +1616,7 @@ export function VideoToolsTab({
                               className="flex h-8 items-center gap-1.5 rounded-lg border border-border bg-card px-3 text-xs font-semibold text-foreground hover:border-brand/60"
                             >
                               <Music className="size-3.5 text-brand" />
-                              Guardar Audio en Assets
+                              Guardar Audio MP3 en Assets
                             </button>
                           )}
                           <button
@@ -1454,10 +1624,16 @@ export function VideoToolsTab({
                             onClick={async () => {
                               try {
                                 await downloadRemoteViaProxyToLibrary(
-                                  tiktokResult.hdVideoUrl || tiktokResult.noWatermarkUrl,
+                                  tiktokResult.hdVideoUrl || tiktokResult.noWatermarkUrl || tiktokResult.sourceUrl,
                                   `${tiktokResult.title.slice(0, 30)}-tiktok-limpio.mp4`,
                                   "video",
-                                  true
+                                  true,
+                                  {
+                                    mode: "video",
+                                    useYtDlp:
+                                      tiktokResult.provider === "yt-dlp" ||
+                                      (!tiktokResult.hdVideoUrl && !tiktokResult.noWatermarkUrl),
+                                  }
                                 );
                               } catch (err: unknown) {
                                 onNotify(err instanceof Error ? err.message : "Error descargando.");
@@ -1694,7 +1870,7 @@ export function VideoToolsTab({
                     Descargador Universal desde URL
                   </h2>
                   <p className="text-xs text-muted-foreground">
-                    Analiza enlaces directos (MP4, MP3, WebM, PNG) o páginas web públicas para extraer y guardar sus recursos en tu Biblioteca de Assets.
+                    Compatible con YouTube, TikTok sin marca, Facebook, Instagram, X, Reddit, Vimeo (+1,800 sitios con yt-dlp local) o enlaces directos MP4/MP3/WebM.
                   </p>
                 </div>
               </div>
@@ -1705,7 +1881,7 @@ export function VideoToolsTab({
                   required
                   value={dlUrl}
                   onChange={(e) => setDlUrl(e.target.value)}
-                  placeholder="https://sitio.com/pagina-o-video.mp4"
+                  placeholder="https://youtube.com/... · tiktok.com/... · facebook.com/... · instagram.com/..."
                   className="h-10 min-w-[220px] flex-1 rounded-lg border border-border bg-elevated px-3.5 text-sm text-foreground outline-none focus:border-brand"
                 />
                 <button
@@ -1749,14 +1925,19 @@ export function VideoToolsTab({
                         <div className="flex flex-wrap items-center gap-1.5">
                           <button
                             type="button"
-                            disabled={dlWorkingUrl === cand.url}
+                            disabled={dlWorkingUrl === `${cand.url}-${idx}`}
                             onClick={async () => {
-                              setDlWorkingUrl(cand.url);
+                              setDlWorkingUrl(`${cand.url}-${idx}`);
                               try {
                                 await downloadRemoteViaProxyToLibrary(
                                   cand.url,
                                   dlPageTitle.slice(0, 32) || "recurso-web",
-                                  cand.kind
+                                  cand.kind,
+                                  false,
+                                  {
+                                    mode: cand.mode || (cand.kind === "audio" ? "audio" : "video"),
+                                    useYtDlp: cand.useYtDlp,
+                                  }
                                 );
                               } catch (err: unknown) {
                                 onNotify(err instanceof Error ? err.message : "No se pudo descargar.");
@@ -1766,7 +1947,7 @@ export function VideoToolsTab({
                             }}
                             className="flex h-8 items-center gap-1.5 rounded-lg bg-brand px-3 text-xs font-semibold text-white hover:bg-brand-hover disabled:opacity-50"
                           >
-                            {dlWorkingUrl === cand.url ? (
+                            {dlWorkingUrl === `${cand.url}-${idx}` ? (
                               <Loader2 className="size-3.5 animate-spin" />
                             ) : (
                               <Database className="size-3.5" />
@@ -1775,14 +1956,19 @@ export function VideoToolsTab({
                           </button>
                           <button
                             type="button"
+                            disabled={dlWorkingUrl === `${cand.url}-${idx}`}
                             onClick={async () => {
-                              setDlWorkingUrl(cand.url);
+                              setDlWorkingUrl(`${cand.url}-${idx}`);
                               try {
                                 await downloadRemoteViaProxyToLibrary(
                                   cand.url,
                                   dlPageTitle.slice(0, 32) || "recurso-web",
                                   cand.kind,
-                                  true
+                                  true,
+                                  {
+                                    mode: cand.mode || (cand.kind === "audio" ? "audio" : "video"),
+                                    useYtDlp: cand.useYtDlp,
+                                  }
                                 );
                               } catch (err: unknown) {
                                 onNotify(err instanceof Error ? err.message : "Error descargando.");
@@ -1790,7 +1976,7 @@ export function VideoToolsTab({
                                 setDlWorkingUrl(null);
                               }
                             }}
-                            className="flex h-8 items-center gap-1 rounded-lg border border-border bg-card px-2.5 text-xs font-medium text-foreground hover:border-brand/60"
+                            className="flex h-8 items-center gap-1 rounded-lg border border-border bg-card px-2.5 text-xs font-medium text-foreground hover:border-brand/60 disabled:opacity-50"
                           >
                             <Download className="size-3.5" />
                             PC
@@ -1875,7 +2061,7 @@ export function VideoToolsTab({
                       type="url"
                       value={trUrl}
                       onChange={(e) => setTrUrl(e.target.value)}
-                      placeholder="https://.../audio-o-video.mp4"
+                      placeholder="https://... (YouTube/TikTok extrae subtítulos gratis, o MP4 directo)"
                       className="h-9 w-full rounded-lg border border-border bg-elevated px-3 text-xs text-foreground outline-none focus:border-brand"
                     />
                   )}
@@ -1924,6 +2110,11 @@ export function VideoToolsTab({
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-xs font-semibold text-foreground">
                       Transcripción obtenida ({trText.split(/\s+/).filter(Boolean).length} palabras)
+                      {trProvider ? (
+                        <span className="ml-1.5 font-mono text-[10px] font-normal text-muted-foreground">
+                          · {trProvider === "yt-dlp-captions" ? "Subtítulos gratis (0 cuota IA)" : trProvider}
+                        </span>
+                      ) : null}
                     </span>
                     <div className="flex flex-wrap gap-1.5">
                       <button

@@ -8,16 +8,20 @@ import {
 } from "@/src/lib/types";
 
 const TAG_OPTIONS: { id: TemplateTag; label: string }[] = [
+  { id: "tiktok", label: "TikTok" },
+  { id: "instagram", label: "Instagram" },
+  { id: "dropshipping", label: "Dropshipping" },
   { id: "ecommerce", label: "E-commerce" },
   { id: "producto-pagina", label: "Pág. producto" },
   { id: "producto-post", label: "Post producto" },
   { id: "producto-historia", label: "Historia / Reel" },
   { id: "producto-web", label: "Web producto" },
   { id: "producto-review", label: "Review / Reseña" },
-  { id: "noticias", label: "Noticias" },
+  { id: "noticias", label: "Noticias Virales" },
+  { id: "web", label: "Web / Landing" },
+  { id: "blog", label: "Blog" },
   { id: "curiosidades", label: "Curiosidades" },
   { id: "trivias", label: "Trivias" },
-  { id: "blog", label: "Blog y Web" },
   { id: "redes", label: "Redes" },
   { id: "video", label: "Reels y Video" },
 ];
