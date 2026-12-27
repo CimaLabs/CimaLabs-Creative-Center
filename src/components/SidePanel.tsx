@@ -4,18 +4,23 @@ import {
   ChevronUp,
   Clapperboard,
   Copy,
+  Database,
+  ExternalLink,
   Eye,
   EyeOff,
   Film,
   ImagePlus,
   Layers,
   LayoutTemplate,
+  Link2,
   Loader2,
   Lock,
   Music,
   Palette,
   PaintBucket,
   Plus,
+  RefreshCw,
+  Search,
   Shapes,
   Sparkles,
   Trash2,
@@ -26,7 +31,18 @@ import {
 import { FillPicker } from "./ColorPicker";
 import { ResolvedImage } from "./MediaTag";
 import { ToolsPanel } from "./ToolsPanel";
-import { VideoStudioPanel } from "./VideoStudioPanel";
+import { VideoStudioPanel, type FxSubTab } from "./VideoStudioPanel";
+import {
+  ArrowLeftRight,
+  SlidersHorizontal,
+  Subtitles,
+} from "lucide-react";
+import {
+  detectMediaLinkInfo,
+  probeRemoteImage,
+  probeRemoteVideo,
+  sanitizeExternalUrl,
+} from "@/src/lib/links";
 import { SHAPE_GROUPS, getShapeSvgPathD } from "@/src/lib/shapes";
 import {
   deleteMediaAsset,
@@ -36,7 +52,7 @@ import {
   probeVideoFile,
   saveMediaBlob,
 } from "@/src/lib/storage";
-import { STOCK_PHOTOS, TEMPLATES, type StudioTemplate } from "@/src/lib/templates";
+import { STOCK_PHOTOS, TEMPLATES, isEcommerceTag, type StudioTemplate } from "@/src/lib/templates";
 import {
   CANVAS_FONTS,
   fillToCss,
@@ -56,6 +72,12 @@ import {
 
 export type SideTab =
   | "video-fx"
+  | "fx-transitions"
+  | "fx-effects"
+  | "fx-captions"
+  | "fx-filters"
+  | "fx-overlays"
+  | "audio"
   | "templates"
   | "text"
   | "shapes"
@@ -178,14 +200,33 @@ const RAIL_ITEMS: {
   videoOnly?: boolean;
 }[] = [
   { id: "video-fx", label: "FX Video", icon: Clapperboard, videoOnly: true },
+  { id: "media", label: "Assets", icon: Database },
   { id: "templates", label: "Plantillas", icon: LayoutTemplate },
   { id: "text", label: "Texto", icon: Type },
   { id: "shapes", label: "Elementos", icon: Shapes },
-  { id: "media", label: "Media", icon: ImagePlus },
   { id: "tools", label: "Herram.", icon: Wrench },
   { id: "ai", label: "Textos IA", icon: Sparkles },
   { id: "brand", label: "Marca", icon: Palette },
   { id: "background", label: "Fondo", icon: PaintBucket },
+  { id: "layers", label: "Capas", icon: Layers },
+];
+
+const CAPCUT_BIN_TABS: {
+  id: SideTab;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+}[] = [
+  { id: "media", label: "Medios", icon: Database },
+  { id: "audio", label: "Audio", icon: Music },
+  { id: "text", label: "Texto", icon: Type },
+  { id: "shapes", label: "Stickers", icon: Shapes },
+  { id: "fx-effects", label: "Efectos", icon: Sparkles },
+  { id: "fx-transitions", label: "Transic.", icon: ArrowLeftRight },
+  { id: "fx-filters", label: "Filtros", icon: SlidersHorizontal },
+  { id: "fx-captions", label: "Subtít.", icon: Subtitles },
+  { id: "fx-overlays", label: "Overlays", icon: Clapperboard },
+  { id: "templates", label: "Plantillas", icon: LayoutTemplate },
+  { id: "tools", label: "Herram.", icon: Wrench },
   { id: "layers", label: "Capas", icon: Layers },
 ];
 
@@ -227,6 +268,7 @@ export function SidePanel({
   onAddTimedElements,
   onUpdateElement,
   onPreviewTransition,
+  onOpenAssetsLibrary,
   onNotify,
 }: {
   studioMode: "design" | "video";
@@ -266,6 +308,7 @@ export function SidePanel({
   onAddTimedElements: (els: TextElement[]) => void;
   onUpdateElement: (id: string, patch: Partial<CanvasElement>) => void;
   onPreviewTransition: () => void;
+  onOpenAssetsLibrary?: () => void;
   onNotify: (msg: string) => void;
 }) {
   const isVideo = studioMode === "video";
@@ -281,10 +324,17 @@ export function SidePanel({
           (e) => e.id === selectedIds[0] && (e.type === "video" || e.type === "image")
         ) as VideoElement | ImageElement | undefined) ?? null)
       : null;
-  const [tplFilter, setTplFilter] = useState<"todos" | "redes" | "blog">("todos");
+  const [tplFilter, setTplFilter] = useState<"todos" | "ecommerce" | "redes" | "blog">("todos");
   const [assets, setAssets] = useState<MediaAsset[]>([]);
+  const [assetKindFilter, setAssetKindFilter] = useState<"todos" | "video" | "audio" | "image">("todos");
+  const [assetQuery, setAssetQuery] = useState("");
+  const [videoTextMode, setVideoTextMode] = useState<"titles" | "captions">("titles");
   const [uploading, setUploading] = useState(false);
+  const [linkUrlInput, setLinkUrlInput] = useState("");
+  const [linkLabelInput, setLinkLabelInput] = useState("");
+  const [linkAdding, setLinkAdding] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+  const audioBinInputRef = useRef<HTMLInputElement>(null);
   const logoRef = useRef<HTMLInputElement>(null);
 
   // Brand kit state
@@ -299,7 +349,7 @@ export function SidePanel({
   const [aiError, setAiError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (activeTab === "media") {
+    if (activeTab === "media" || activeTab === "audio") {
       listMediaAssets().then(setAssets);
     }
   }, [activeTab]);
@@ -347,6 +397,47 @@ export function SidePanel({
       onNotify("No se pudo guardar el archivo en el navegador.");
     } finally {
       setUploading(false);
+    }
+  };
+
+  const handleAddMediaFromLink = async (forceKind?: "image" | "video") => {
+    const safe = sanitizeExternalUrl(linkUrlInput);
+    if (!safe) {
+      onNotify("Introduce un enlace válido (https://...).");
+      return;
+    }
+    const info = detectMediaLinkInfo(safe);
+    if (!info) return;
+    setLinkAdding(true);
+    try {
+      const targetKind: "image" | "video" =
+        forceKind ||
+        (info.kind === "image"
+          ? "image"
+          : ["video", "youtube", "vimeo", "instagram", "tiktok", "facebook", "twitter"].includes(info.kind)
+            ? "video"
+            : isVideo
+              ? "video"
+              : "image");
+
+      const displayName = linkLabelInput.trim() || info.label || "Recurso enlazado";
+      if (targetKind === "image") {
+        const dims = await probeRemoteImage(safe);
+        onAddImage(safe, displayName, dims.ratio);
+        onNotify(`Imagen añadida desde enlace (${info.platformName}).`);
+      } else if (info.kind === "video") {
+        const dims = await probeRemoteVideo(safe);
+        onAddVideo(safe, displayName, dims.width, dims.height, dims.duration);
+        onNotify("Video enlazado añadido a la escena.");
+      } else {
+        // Social reel / YouTube / Vimeo link card
+        onAddVideo(safe, displayName, canvasWidth, canvasHeight, 8);
+        onNotify(`${info.platformName} enlazado a la escena.`);
+      }
+      setLinkUrlInput("");
+      setLinkLabelInput("");
+    } finally {
+      setLinkAdding(false);
     }
   };
 
@@ -403,53 +494,136 @@ export function SidePanel({
     ? TEMPLATES.filter((t) => t.category === "video")
     : tplFilter === "todos"
       ? TEMPLATES.filter((t) => t.category !== "video")
-      : TEMPLATES.filter((t) => t.category === tplFilter);
+      : tplFilter === "ecommerce"
+        ? TEMPLATES.filter((t) => t.category !== "video" && isEcommerceTag(t.tag))
+        : TEMPLATES.filter((t) => t.category === tplFilter);
 
-  const visibleAssets = isVideo
-    ? assets
-    : assets.filter((a) => a.kind === "image");
+  const baseAssets = isVideo ? assets : assets.filter((a) => a.kind === "image");
+  const visibleAssets = baseAssets.filter((a) => {
+    if (isVideo && assetKindFilter !== "todos" && a.kind !== assetKindFilter) return false;
+    if (assetQuery.trim() && !a.name.toLowerCase().includes(assetQuery.trim().toLowerCase())) {
+      return false;
+    }
+    return true;
+  });
+
+  const forcedVideoSubTab: FxSubTab | undefined =
+    activeTab === "fx-transitions"
+      ? "transitions"
+      : activeTab === "fx-effects"
+        ? "effects"
+        : activeTab === "fx-captions"
+          ? "captions"
+          : activeTab === "fx-filters"
+            ? "filters"
+            : activeTab === "fx-overlays"
+              ? "overlays"
+              : undefined;
+
+  const isVideoFxTab =
+    activeTab === "video-fx" || Boolean(forcedVideoSubTab);
+
+  const activeCategoryLabel =
+    CAPCUT_BIN_TABS.find((t) => t.id === activeTab)?.label ||
+    RAIL_ITEMS.find((r) => r.id === activeTab)?.label ||
+    "Estudio";
+
+  const audioAssets = assets.filter((a) => a.kind === "audio");
 
   return (
     <aside className="flex shrink-0 border-r border-border bg-panel">
-      {/* Vertical icon rail */}
-      <nav className="flex w-[64px] shrink-0 flex-col items-center gap-1 border-r border-border py-2">
-        {RAIL_ITEMS.filter((item) => !item.videoOnly || isVideo).map((item) => {
-          const Icon = item.icon;
-          const active = activeTab === item.id;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => onTabChange(item.id)}
-              className={`flex w-13 flex-col items-center gap-1 rounded-lg py-2 text-[10px] font-medium transition-colors ${
-                active
-                  ? "bg-brand/12 text-brand"
-                  : "text-muted-foreground hover:bg-elevated hover:text-foreground"
-              }`}
-            >
-              <Icon className="size-4" />
-              <span className="truncate max-w-full px-0.5">{item.label}</span>
-            </button>
-          );
-        })}
-      </nav>
+      {/* Vertical icon rail in Design mode; CapCut uses horizontal top bin categories instead */}
+      {!isVideo && (
+        <nav className="flex w-[64px] shrink-0 flex-col items-center gap-1 border-r border-border py-2">
+          {RAIL_ITEMS.filter((item) => !item.videoOnly).map((item) => {
+            const Icon = item.icon;
+            const active = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => onTabChange(item.id)}
+                className={`flex w-13 flex-col items-center gap-1 rounded-lg py-2 text-[10px] font-medium transition-colors ${
+                  active
+                    ? "bg-brand/12 text-brand"
+                    : "text-muted-foreground hover:bg-elevated hover:text-foreground"
+                }`}
+              >
+                <Icon className="size-4" />
+                <span className="truncate max-w-full px-0.5">{item.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+      )}
 
-      {/* Drawer body */}
-      <div className="flex w-[264px] shrink-0 flex-col overflow-hidden bg-panel">
-        <div className="flex h-11 shrink-0 items-center justify-between border-b border-border px-3.5">
-          <span className="text-xs font-semibold text-foreground">
-            {RAIL_ITEMS.find((r) => r.id === activeTab)?.label}
-          </span>
-          {activeTab === "layers" && (
-            <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
-              {elements.length}
+      {/* Drawer body (wider CapCut Left Media/FX Bin in video mode) */}
+      <div
+        className={`flex shrink-0 flex-col overflow-hidden bg-panel ${
+          isVideo ? "w-[330px] xl:w-[368px]" : "w-[264px]"
+        }`}
+      >
+        {isVideo ? (
+          <div className="shrink-0 border-b border-border bg-panel">
+            {/* CapCut horizontal 2-row category bar at top of Left Bin */}
+            <div className="grid grid-cols-6 gap-0.5 p-1.5">
+              {CAPCUT_BIN_TABS.map((item) => {
+                const Icon = item.icon;
+                const active = activeTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => onTabChange(item.id)}
+                    title={item.label}
+                    className={`flex flex-col items-center justify-center gap-1 rounded-md py-1.5 text-[10px] font-medium transition-colors ${
+                      active
+                        ? "bg-brand/14 text-brand font-semibold"
+                        : "text-muted-foreground hover:bg-elevated hover:text-foreground"
+                    }`}
+                  >
+                    <Icon className="size-3.5" />
+                    <span className="max-w-full truncate px-0.5 leading-none">{item.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+            <div className="flex h-8 items-center justify-between border-t border-border/70 px-3">
+              <span className="text-[11px] font-semibold text-foreground">
+                {activeCategoryLabel}
+              </span>
+              {activeTab === "layers" && (
+                <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
+                  {elements.length} capas
+                </span>
+              )}
+              {(activeTab === "media" || activeTab === "audio") && onOpenAssetsLibrary && (
+                <button
+                  type="button"
+                  onClick={onOpenAssetsLibrary}
+                  className="inline-flex items-center gap-1 text-[10px] font-semibold text-brand hover:underline"
+                >
+                  Biblioteca completa <ExternalLink className="size-2.5" />
+                </button>
+              )}
+            </div>
+          </div>
+        ) : (
+          <div className="flex h-11 shrink-0 items-center justify-between border-b border-border px-3.5">
+            <span className="text-xs font-semibold text-foreground">
+              {activeCategoryLabel}
             </span>
-          )}
-        </div>
+            {activeTab === "layers" && (
+              <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
+                {elements.length}
+              </span>
+            )}
+          </div>
+        )}
 
         <div className="flex-1 overflow-y-auto p-3.5">
-          {/* VIDEO FX STUDIO */}
-          {activeTab === "video-fx" && isVideo && (
+          {/* VIDEO FX STUDIO (Direct Transitions / Effects / Captions / Filters / Overlays) */}
+          {isVideoFxTab && isVideo && (
             <VideoStudioPanel
               scene={activeScene}
               scenesCount={scenesCount}
@@ -457,6 +631,7 @@ export function SidePanel({
               canvasHeight={canvasHeight}
               selectedMedia={selectedMedia}
               showSafeZone={showSafeZone}
+              forcedSubTab={forcedVideoSubTab}
               onToggleSafeZone={onToggleSafeZone}
               onUpdateScene={onUpdateScene}
               onApplyToAllScenes={onApplyFxToAllScenes}
@@ -468,14 +643,95 @@ export function SidePanel({
             />
           )}
 
+          {/* CAPCUT AUDIO BIN */}
+          {activeTab === "audio" && isVideo && (
+            <div className="space-y-3">
+              <input
+                ref={audioBinInputRef}
+                type="file"
+                accept="audio/*"
+                multiple
+                onChange={(e) => handleUploadFiles(e.target.files)}
+                className="hidden"
+              />
+              <button
+                type="button"
+                disabled={uploading}
+                onClick={() => audioBinInputRef.current?.click()}
+                className="flex h-16 w-full flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-border-strong bg-elevated/60 px-3 text-center transition-colors hover:border-brand"
+              >
+                {uploading ? (
+                  <Loader2 className="size-4 animate-spin text-brand" />
+                ) : (
+                  <Music className="size-4 text-sun" />
+                )}
+                <span className="text-xs font-semibold text-foreground">
+                  {uploading ? "Importando..." : "Importar música o narración (MP3 / WAV)"}
+                </span>
+              </button>
+
+              {audioAssets.length > 0 ? (
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-[11px] font-semibold text-muted-foreground">
+                    <span>Pistas en Biblioteca</span>
+                    <span className="font-mono text-[10px] tabular-nums">{audioAssets.length}</span>
+                  </div>
+                  {audioAssets.map((asset) => {
+                    const src = `indexeddb://${asset.id}`;
+                    return (
+                      <div
+                        key={asset.id}
+                        className="group flex items-center justify-between gap-2 rounded-lg border border-border bg-card px-2.5 py-2 hover:border-brand/60"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => onAddAudio(src, asset.name, asset.duration || 10)}
+                          className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                        >
+                          <div className="flex size-7 shrink-0 items-center justify-center rounded-md bg-sun/15 text-sun">
+                            <Music className="size-3.5" />
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate text-[11px] font-semibold text-foreground">
+                              {asset.name}
+                            </div>
+                            <div className="font-mono text-[10px] text-muted-foreground tabular-nums">
+                              {(asset.duration || 10).toFixed(1)}s · Clic para añadir
+                            </div>
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await deleteMediaAsset(asset.id);
+                            setAssets((prev) => prev.filter((a) => a.id !== asset.id));
+                          }}
+                          title="Eliminar"
+                          className="rounded p-1 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 hover:text-danger"
+                        >
+                          <Trash2 className="size-3.5" />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="rounded-xl border border-dashed border-border bg-elevated/40 p-4 text-center text-[11px] text-muted-foreground">
+                  No tienes audios locales aún. Sube un archivo MP3/WAV arriba o extrae audio desde un video en Video Tools.
+                </div>
+              )}
+            </div>
+          )}
+
           {/* TEMPLATES */}
           {activeTab === "templates" && (
             <div className="space-y-3">
               {!isVideo && (
-                <div className="grid grid-cols-3 gap-1 rounded-lg bg-elevated p-1">
+                <div className="grid grid-cols-4 gap-1 rounded-lg bg-elevated p-1">
                   {(
                     [
                       ["todos", "Todo"],
+                      ["ecommerce", "Tienda"],
                       ["redes", "Redes"],
                       ["blog", "Blog"],
                     ] as const
@@ -538,37 +794,86 @@ export function SidePanel({
             </div>
           )}
 
-          {/* TEXT */}
+          {/* TEXT (with quick Titles vs Viral Captions switch in CapCut video mode) */}
           {activeTab === "text" && (
-            <div className="space-y-2">
-              <button
-                type="button"
-                onClick={() =>
-                  onAddText({
-                    text: "Nuevo texto",
-                    fontFamily: brandKit.headingFont,
-                    fontSize: 64,
-                    fontWeight: 700,
-                  })
-                }
-                className="flex h-9 w-full items-center justify-center gap-2 rounded-lg bg-brand text-xs font-semibold text-brand-foreground hover:bg-brand-hover"
-              >
-                <Plus className="size-3.5" />
-                Agregar cuadro de texto
-              </button>
-
-              <div className="space-y-2 pt-2">
-                {TEXT_PRESETS.map((p) => (
+            <div className="space-y-3">
+              {isVideo && (
+                <div className="grid grid-cols-2 gap-1 rounded-lg bg-elevated p-1">
                   <button
-                    key={p.label}
                     type="button"
-                    onClick={() => onAddText(p.preset)}
-                    className="w-full rounded-lg border border-border bg-card px-3 py-3 text-left text-foreground transition-colors hover:border-brand/50 hover:bg-elevated"
+                    onClick={() => setVideoTextMode("titles")}
+                    className={`rounded-md py-1 text-[10px] font-semibold transition-colors ${
+                      videoTextMode === "titles"
+                        ? "bg-card text-foreground shadow-xs"
+                        : "text-muted-foreground hover:text-foreground"
+                    }`}
                   >
-                    <span className={`block truncate ${p.style}`}>{p.label}</span>
+                    Títulos y texto
                   </button>
-                ))}
-              </div>
+                  <button
+                    type="button"
+                    onClick={() => setVideoTextMode("captions")}
+                    className={`rounded-md py-1 text-[10px] font-semibold transition-colors ${
+                      videoTextMode === "captions"
+                        ? "bg-card text-foreground shadow-xs"
+                        : "text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    Subtítulos virales
+                  </button>
+                </div>
+              )}
+
+              {isVideo && videoTextMode === "captions" ? (
+                <VideoStudioPanel
+                  scene={activeScene}
+                  scenesCount={scenesCount}
+                  canvasWidth={canvasWidth}
+                  canvasHeight={canvasHeight}
+                  selectedMedia={selectedMedia}
+                  showSafeZone={showSafeZone}
+                  forcedSubTab="captions"
+                  onToggleSafeZone={onToggleSafeZone}
+                  onUpdateScene={onUpdateScene}
+                  onApplyToAllScenes={onApplyFxToAllScenes}
+                  onAddTextElement={onAddTextElement}
+                  onAddTimedElements={onAddTimedElements}
+                  onUpdateSelectedMedia={onUpdateElement}
+                  onPreviewTransition={onPreviewTransition}
+                  onNotify={onNotify}
+                />
+              ) : (
+                <div className="space-y-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onAddText({
+                        text: "Nuevo texto",
+                        fontFamily: brandKit.headingFont,
+                        fontSize: 64,
+                        fontWeight: 700,
+                      })
+                    }
+                    className="flex h-9 w-full items-center justify-center gap-2 rounded-lg bg-brand text-xs font-semibold text-brand-foreground hover:bg-brand-hover"
+                  >
+                    <Plus className="size-3.5" />
+                    Agregar cuadro de texto
+                  </button>
+
+                  <div className="space-y-2 pt-2">
+                    {TEXT_PRESETS.map((p) => (
+                      <button
+                        key={p.label}
+                        type="button"
+                        onClick={() => onAddText(p.preset)}
+                        className="w-full rounded-lg border border-border bg-card px-3 py-3 text-left text-foreground transition-colors hover:border-brand/50 hover:bg-elevated"
+                      >
+                        <span className={`block truncate ${p.style}`}>{p.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -859,9 +1164,40 @@ export function SidePanel({
             />
           )}
 
-          {/* MEDIA */}
+          {/* MEDIA / ASSETS DIRECTOS */}
           {activeTab === "media" && (
             <div className="space-y-4">
+              {onOpenAssetsLibrary && (
+                <div className="flex items-center justify-between gap-2 rounded-xl border border-border bg-card px-3 py-2">
+                  <div className="min-w-0">
+                    <div className="text-[11px] font-semibold text-foreground">
+                      Biblioteca de Assets
+                    </div>
+                    <div className="text-[10px] text-muted-foreground">
+                      {baseAssets.length} recursos listos
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => listMediaAssets().then(setAssets)}
+                      title="Actualizar lista de assets"
+                      className="flex size-7 items-center justify-center rounded-md border border-border bg-elevated text-muted-foreground hover:text-foreground"
+                    >
+                      <RefreshCw className="size-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onOpenAssetsLibrary}
+                      className="flex h-7 items-center gap-1 rounded-md bg-brand px-2.5 text-[10px] font-semibold text-white hover:bg-brand-hover whitespace-nowrap"
+                    >
+                      <ExternalLink className="size-3" />
+                      Abrir todo
+                    </button>
+                  </div>
+                </div>
+              )}
+
               <div>
                 <input
                   ref={fileRef}
@@ -875,12 +1211,12 @@ export function SidePanel({
                   type="button"
                   disabled={uploading}
                   onClick={() => fileRef.current?.click()}
-                  className="flex h-20 w-full flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-border-strong bg-elevated/60 px-3 text-center transition-colors hover:border-brand"
+                  className="flex h-16 w-full flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-border-strong bg-elevated/60 px-3 text-center transition-colors hover:border-brand"
                 >
                   {uploading ? (
-                    <Loader2 className="size-5 animate-spin text-brand" />
+                    <Loader2 className="size-4 animate-spin text-brand" />
                   ) : (
-                    <ImagePlus className="size-5 text-brand" />
+                    <ImagePlus className="size-4 text-brand" />
                   )}
                   <span className="text-xs font-semibold text-foreground">
                     {uploading
@@ -889,16 +1225,54 @@ export function SidePanel({
                         ? "Subir video, audio o imagen"
                         : "Subir imagen o fotografía"}
                   </span>
-                  <span className="text-[10px] text-muted-foreground">
-                    Guardado privado en tu navegador
-                  </span>
                 </button>
               </div>
 
-              {visibleAssets.length > 0 && (
+              {/* Quick filter & search for Biblioteca de Assets */}
+              <div className="space-y-2">
+                {isVideo && (
+                  <div className="grid grid-cols-4 gap-1 rounded-lg border border-border bg-elevated p-0.5">
+                    {(
+                      [
+                        ["todos", "Todo"],
+                        ["video", "Video"],
+                        ["audio", "Audio"],
+                        ["image", "Img"],
+                      ] as const
+                    ).map(([k, lbl]) => (
+                      <button
+                        key={k}
+                        type="button"
+                        onClick={() => setAssetKindFilter(k)}
+                        className={`h-6 rounded text-[10px] font-semibold transition-colors ${
+                          assetKindFilter === k
+                            ? "bg-card text-foreground shadow-xs"
+                            : "text-muted-foreground hover:text-foreground"
+                        }`}
+                      >
+                        {lbl}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                <div className="relative">
+                  <Search className="pointer-events-none absolute top-2 left-2.5 size-3.5 text-muted-foreground" />
+                  <input
+                    type="text"
+                    value={assetQuery}
+                    onChange={(e) => setAssetQuery(e.target.value)}
+                    placeholder="Buscar en tus assets…"
+                    className="h-7 w-full rounded-md border border-border bg-elevated pr-2.5 pl-7 text-[11px] text-foreground placeholder:text-muted-foreground outline-none focus:border-brand"
+                  />
+                </div>
+              </div>
+
+              {visibleAssets.length > 0 ? (
                 <div className="space-y-2">
-                  <div className="text-[11px] font-semibold text-muted-foreground">
-                    Tu biblioteca local
+                  <div className="flex items-center justify-between text-[11px] font-semibold text-muted-foreground">
+                    <span>Clic para insertar en escena</span>
+                    <span className="font-mono text-[10px] tabular-nums">{visibleAssets.length}</span>
                   </div>
                   <div className="grid grid-cols-2 gap-2">
                     {visibleAssets.map((asset) => {
@@ -906,7 +1280,7 @@ export function SidePanel({
                       return (
                         <div
                           key={asset.id}
-                          className="group relative overflow-hidden rounded-lg border border-border bg-card"
+                          className="group relative overflow-hidden rounded-lg border border-border bg-card transition-colors hover:border-brand/60"
                         >
                           <button
                             type="button"
@@ -927,7 +1301,7 @@ export function SidePanel({
                                 onAddAudio(src, asset.name, asset.duration || 10);
                               }
                             }}
-                            className="flex h-20 w-full items-center justify-center overflow-hidden"
+                            className="flex h-20 w-full flex-col items-center justify-center overflow-hidden"
                           >
                             {asset.kind === "image" && (
                               <ResolvedImage
@@ -938,18 +1312,28 @@ export function SidePanel({
                             )}
                             {asset.kind === "video" && (
                               <div className="flex h-full w-full flex-col items-center justify-center gap-1 bg-elevated px-2 text-center">
-                                <Film className="size-5 text-brand" />
-                                <span className="truncate w-full text-[10px] text-foreground">
+                                <Film className="size-4 text-brand" />
+                                <span className="w-full truncate text-[10px] font-medium text-foreground">
                                   {asset.name}
                                 </span>
+                                {asset.duration && (
+                                  <span className="font-mono text-[9px] text-muted-foreground tabular-nums">
+                                    {asset.duration.toFixed(1)}s
+                                  </span>
+                                )}
                               </div>
                             )}
                             {asset.kind === "audio" && (
                               <div className="flex h-full w-full flex-col items-center justify-center gap-1 bg-elevated px-2 text-center">
-                                <Music className="size-5 text-sun" />
-                                <span className="truncate w-full text-[10px] text-foreground">
+                                <Music className="size-4 text-sun" />
+                                <span className="w-full truncate text-[10px] font-medium text-foreground">
                                   {asset.name}
                                 </span>
+                                {asset.duration && (
+                                  <span className="font-mono text-[9px] text-muted-foreground tabular-nums">
+                                    {asset.duration.toFixed(1)}s
+                                  </span>
+                                )}
                               </div>
                             )}
                           </button>
@@ -969,7 +1353,60 @@ export function SidePanel({
                     })}
                   </div>
                 </div>
+              ) : (
+                <div className="rounded-xl border border-dashed border-border bg-elevated/40 p-3 text-center text-[11px] text-muted-foreground">
+                  No hay assets locales en este filtro. Sube uno o extrae audio/video en Video Tools.
+                </div>
               )}
+
+              {/* Add from external URL (Images, Reels, Videos) */}
+              <div className="space-y-2 rounded-xl border border-border bg-card p-3">
+                <div className="flex items-center gap-1.5 text-[11px] font-semibold text-foreground">
+                  <Link2 className="size-3.5 text-brand" />
+                  <span>Añadir desde enlace (URL)</span>
+                </div>
+                <input
+                  type="url"
+                  value={linkUrlInput}
+                  onChange={(e) => setLinkUrlInput(e.target.value)}
+                  placeholder="URL de imagen, MP4, YouTube, Reel o TikTok"
+                  className="h-8 w-full rounded-md border border-border bg-elevated px-2.5 text-[11px] text-foreground placeholder:text-muted-foreground outline-none focus:border-brand"
+                />
+                <input
+                  type="text"
+                  value={linkLabelInput}
+                  onChange={(e) => setLinkLabelInput(e.target.value)}
+                  placeholder="Nombre o etiqueta opcional"
+                  className="h-7 w-full rounded-md border border-border bg-elevated px-2.5 text-[11px] text-foreground placeholder:text-muted-foreground outline-none focus:border-brand"
+                />
+                {(() => {
+                  const preview = linkUrlInput.trim() ? detectMediaLinkInfo(linkUrlInput) : null;
+                  if (!preview) return null;
+                  return (
+                    <div className="text-[10px] text-muted-foreground">
+                      Detectado: <span className="font-semibold text-brand">{preview.platformName}</span>
+                    </div>
+                  );
+                })()}
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    disabled={linkAdding || !linkUrlInput.trim()}
+                    onClick={() => void handleAddMediaFromLink("image")}
+                    className="h-8 rounded-md border border-border bg-elevated text-[11px] font-semibold text-foreground transition-colors hover:border-brand disabled:opacity-45"
+                  >
+                    Como imagen
+                  </button>
+                  <button
+                    type="button"
+                    disabled={linkAdding || !linkUrlInput.trim()}
+                    onClick={() => void handleAddMediaFromLink("video")}
+                    className="h-8 rounded-md bg-brand text-[11px] font-semibold text-brand-foreground transition-colors hover:bg-brand-hover disabled:opacity-45"
+                  >
+                    Video / Reel
+                  </button>
+                </div>
+              </div>
 
               <div className="space-y-2">
                 <div className="text-[11px] font-semibold text-muted-foreground">

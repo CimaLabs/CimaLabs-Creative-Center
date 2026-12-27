@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowDown, ArrowUp, Copy, Film, Plus, RotateCw, Trash2 } from "lucide-react";
-import { ResolvedImage, useResolvedMedia } from "./MediaTag";
+import { ArrowDown, ArrowUp, Copy, Film, Link2, Plus, RotateCw, Trash2 } from "lucide-react";
+import { LinkedVideoSurface, ResolvedImage, useResolvedMedia } from "./MediaTag";
 import { SceneOverlayLayer } from "./SceneOverlayLayer";
+import { isDirectVideoSrc, sanitizeExternalUrl } from "@/src/lib/links";
 import { computeSnap, normalizeAngle, resizeElement, type Handle, type SnapGuide } from "@/src/lib/geometry";
 import { getElementAnimState } from "@/src/lib/renderer";
 import { getImageMaskCssClipPath, getImageMaskPathD, getShapeSvgPathD } from "@/src/lib/shapes";
@@ -107,6 +108,10 @@ function SyncedVideo({
       }
     }
   }, [url, isPlaying, localTime, el.mediaStart, el.startTime, el.speed, el.muted, el.volume]);
+
+  if (!isDirectVideoSrc(el.src)) {
+    return <LinkedVideoSurface src={el.src} name={el.name} interactive={false} />;
+  }
 
   if (!url) {
     return (
@@ -716,6 +721,17 @@ export function Stage({
                               isPlaying={isPlaying && isActive}
                               localTime={isActive ? localTime : 0}
                             />
+                          </div>
+                        )}
+
+                        {el.linkUrl && sanitizeExternalUrl(el.linkUrl) && (
+                          <div
+                            title={`Enlace: ${el.linkUrl}`}
+                            className="pointer-events-none absolute -top-2.5 -right-2.5 flex items-center gap-1 rounded-full border border-white/80 bg-selection px-2 py-0.5 text-[11px] font-semibold text-white shadow-md"
+                            style={{ transform: `scale(${Math.max(0.75, Math.min(2.2, 1 / Math.max(0.25, zoom)))})`, transformOrigin: "top right" }}
+                          >
+                            <Link2 className="size-3" />
+                            {el.linkLabel ? <span className="max-w-[90px] truncate">{el.linkLabel}</span> : null}
                           </div>
                         )}
 

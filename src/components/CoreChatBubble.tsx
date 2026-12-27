@@ -3,13 +3,43 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
-  Cpu,
   Loader2,
-  Radio,
   Send,
+  Sparkles,
   Trash2,
   X,
 } from "lucide-react";
+import { SparkMascot, type MascotMood } from "./SparkMascot";
+
+export type CompanionAction = {
+  type:
+    | "navigate"
+    | "create_project"
+    | "add_text"
+    | "add_shape"
+    | "add_link_media"
+    | "apply_video_fx"
+    | "queue_licensed_image";
+  label: string;
+  tab?: string;
+  title?: string;
+  category?: string;
+  width?: number;
+  height?: number;
+  text?: string;
+  fontSize?: number;
+  color?: string;
+  bgEnabled?: boolean;
+  bgColor?: string;
+  shapeKind?: string;
+  url?: string;
+  asKind?: string;
+  transition?: string;
+  effect?: string;
+  overlay?: string;
+  colorFilter?: string;
+  subjects?: string[];
+};
 
 export type CoreChatContext = {
   id: string;
@@ -18,6 +48,7 @@ export type CoreChatContext = {
   detail: string;
   endpointHint: string;
   suggestedPrompts: string[];
+  snapshot?: Record<string, unknown>;
 };
 
 type PipelineStage = "dispatching" | "sending" | "awaiting_callback" | "accepted";
@@ -32,7 +63,6 @@ type SimulatedRequest = {
   summaryText: string;
   payload: Record<string, unknown>;
   callbackPayload: Record<string, unknown>;
-  isImageBank: boolean;
 };
 
 type ChatMessage =
@@ -44,8 +74,10 @@ type ChatMessage =
     }
   | {
       id: string;
-      kind: "core";
+      kind: "companion";
       text: string;
+      actions?: string[];
+      error?: boolean;
       timestamp: number;
     }
   | {
@@ -65,74 +97,12 @@ function makeMsgId(): string {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
-function titleCaseEntity(raw: string): string {
-  return raw
-    .trim()
-    .replace(/[.!?¿¡]+$/g, "")
-    .split(/\s+/)
-    .filter(Boolean)
-    .map((word) => {
-      const lower = word.toLowerCase();
-      if (["de", "del", "la", "las", "los"].includes(lower)) return lower;
-      return lower.charAt(0).toUpperCase() + lower.slice(1);
-    })
-    .join(" ");
-}
-
-function extractRequestedSubjects(text: string): string[] {
-  const normalized = text.trim();
-  // Try matching phrases like "incluye en el banco de imagenes a X o Y"
-  const afterPrep =
-    normalized.match(
-      /(?:incluye|agrega|añade|busca|trae|consigue|incorpora).*?(?:\s+a\s+|\s+de\s+|\s+sobre\s+)(.+)$/i
-    ) ||
-    normalized.match(/\b(?:a|sobre|de)\s+([a-záéíóúñü0-9].+)$/i);
-
-  const rawSegment = afterPrep ? afterPrep[1] : normalized;
-  const cleaned = rawSegment
-    .replace(/\ben el banco(?: de im[aá]genes)?\b/gi, "")
-    .replace(/\bcon licencia(?: para uso| comercial| editorial)?\b/gi, "")
-    .replace(/\bpor favor\b/gi, "")
-    .replace(/\s+/g, " ")
-    .trim();
-
-  if (!cleaned) return [];
-
-  const parts = cleaned
-    .split(/\s+(?:o|y)\s+|,/i)
-    .map(titleCaseEntity)
-    .filter((p) => p.length >= 2);
-
-  return parts.length > 0 ? parts.slice(0, 5) : [titleCaseEntity(cleaned)];
-}
-
-function isImageBankIntent(text: string, contextId: string): boolean {
-  const lower = text.toLowerCase();
-  if (
-    lower.includes("banco") ||
-    lower.includes("imagen") ||
-    lower.includes("imágen") ||
-    lower.includes("foto") ||
-    lower.includes("licencia") ||
-    lower.includes("incluye") ||
-    lower.includes("papa") ||
-    lower.includes("uribe")
-  ) {
-    return true;
-  }
-  return contextId === "banco" && (lower.includes("agrega") || lower.includes("trae") || lower.includes("busca"));
-}
-
 function formatClock(ts: number): string {
   const d = new Date(ts);
   return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 }
 
-function RequestSimulationCard({
-  request,
-}: {
-  request: SimulatedRequest;
-}) {
+function RequestSimulationCard({ request }: { request: SimulatedRequest }) {
   const [showJson, setShowJson] = useState(false);
 
   const stageIndex =
@@ -145,10 +115,10 @@ function RequestSimulationCard({
           : 3;
 
   const steps = [
-    { label: "Orden recibida en Núcleo Central" },
+    { label: "Orden recibida por Lumi" },
     { label: `Enviando ${request.method} ${request.endpoint}` },
     { label: `Esperando callback en ${request.callbackUrl}` },
-    { label: "202 Accepted · En cola de procesamiento" },
+    { label: "202 Accepted · En cola del Banco" },
   ];
 
   const progressPct =
@@ -163,7 +133,7 @@ function RequestSimulationCard({
   return (
     <div className="w-full space-y-2.5 rounded-xl border border-border-strong bg-card p-3 text-xs shadow-sm">
       <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2 min-w-0">
+        <div className="flex min-w-0 items-center gap-2">
           {request.stage === "accepted" ? (
             <CheckCircle2 className="size-4 shrink-0 text-emerald-500" />
           ) : (
@@ -171,8 +141,8 @@ function RequestSimulationCard({
           )}
           <span className="truncate font-semibold text-foreground">
             {request.stage === "accepted"
-              ? "Solicitud aceptada (demo)"
-              : "Ejecutando petición API…"}
+              ? "Solicitud en cola (demo)"
+              : "Enviando solicitud al banco…"}
           </span>
         </div>
         <span className="shrink-0 rounded bg-elevated px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
@@ -180,7 +150,6 @@ function RequestSimulationCard({
         </span>
       </div>
 
-      {/* Animated progress bar */}
       <div className="h-1.5 w-full overflow-hidden rounded-full bg-elevated">
         <div
           className={`h-full rounded-full transition-all duration-700 ease-out ${
@@ -190,7 +159,6 @@ function RequestSimulationCard({
         />
       </div>
 
-      {/* Pipeline steps */}
       <ul className="space-y-1.5">
         {steps.map((s, idx) => {
           const done = idx < stageIndex || request.stage === "accepted";
@@ -240,13 +208,12 @@ function RequestSimulationCard({
         </p>
       )}
 
-      {/* Expandable JSON payload + callback inspector */}
       <button
         type="button"
         onClick={() => setShowJson((v) => !v)}
         className="flex w-full items-center justify-between rounded-md border border-border bg-elevated/70 px-2.5 py-1.5 text-[10px] font-medium text-muted-foreground transition-colors hover:text-foreground"
       >
-        <span>Ver payload y callback simulados</span>
+        <span>Ver payload y callback</span>
         {showJson ? <ChevronUp className="size-3.5" /> : <ChevronDown className="size-3.5" />}
       </button>
 
@@ -262,7 +229,7 @@ function RequestSimulationCard({
           </div>
           <div className="border-t border-border pt-2">
             <div className="mb-1 text-[9px] font-semibold uppercase tracking-wider text-emerald-500">
-              ← Callback simulado ({request.callbackUrl})
+              ← Callback ({request.callbackUrl})
             </div>
             <pre className="overflow-x-auto whitespace-pre-wrap break-all">
               {JSON.stringify(request.callbackPayload, null, 2)}
@@ -276,19 +243,23 @@ function RequestSimulationCard({
 
 export function CoreChatBubble({
   context,
+  onExecuteAction,
   onNotify,
 }: {
   context: CoreChatContext;
+  onExecuteAction?: (action: CompanionAction) => string | void;
   onNotify?: (msg: string) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [unread, setUnread] = useState(false);
   const [input, setInput] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [mood, setMood] = useState<MascotMood>("idle");
   const [messages, setMessages] = useState<ChatMessage[]>(() => [
     {
       id: makeMsgId(),
-      kind: "core",
-      text: `Conectado al Núcleo Central en modo demostración. Estoy viendo que estás en "${context.sectionLabel}". Puedes pedirme acciones como: "Incluye en el banco de imágenes a Álvaro Uribe o el Papa" para visualizar el flujo de petición API y callbacks.`,
+      kind: "companion",
+      text: `¡Hola! Soy Lumi, tu compañero de Spark Studio. Estoy en "${context.sectionLabel}". Pídeme en lenguaje natural cualquier cosa: crear un reel o post, añadir un enlace, abrir plantillas, aplicar efectos o resolver dudas de diseño.`,
       timestamp: Date.now(),
     },
   ]);
@@ -312,7 +283,7 @@ export function CoreChatBubble({
         {
           id: makeMsgId(),
           kind: "context",
-          label: `Contexto actualizado → ${context.sectionLabel}`,
+          label: `Ahora estás en ${context.sectionLabel}`,
           timestamp: Date.now(),
         },
       ]);
@@ -325,7 +296,13 @@ export function CoreChatBubble({
       setUnread(false);
       scrollEndRef.current?.scrollIntoView({ behavior: "smooth" });
     }
-  }, [messages, open]);
+  }, [messages, open, busy]);
+
+  const pulseHappy = () => {
+    setMood("happy");
+    const t = window.setTimeout(() => setMood("idle"), 2600);
+    timersRef.current.push(t);
+  };
 
   const advanceRequestStage = (msgId: string, stage: PipelineStage) => {
     setMessages((prev) =>
@@ -337,158 +314,209 @@ export function CoreChatBubble({
     );
   };
 
-  const handleSend = (rawText?: string) => {
-    const text = (rawText ?? input).trim();
-    if (!text) return;
-    if (!rawText) setInput("");
-
+  const enqueueLicensedImageDemo = (subjects: string[]) => {
     const now = Date.now();
-    const userMsg: ChatMessage = {
-      id: makeMsgId(),
-      kind: "user",
-      text,
-      timestamp: now,
-    };
-
-    const isImgBank = isImageBankIntent(text, context.id);
     const reqId = `req_${Math.random().toString(36).slice(2, 10)}`;
-    const subjects = isImgBank ? extractRequestedSubjects(text) : [];
-    const endpoint = isImgBank ? "/api/media-hub/licensed-search" : context.endpointHint;
-    const callbackUrl = isImgBank
-      ? "/api/callbacks/media-bank"
-      : `/api/callbacks/${context.id}`;
-
-    const subjectLabel =
-      subjects.length > 0 ? subjects.join(", ") : "la solicitud indicada";
-
-    const payload: Record<string, unknown> = isImgBank
-      ? {
-          requestId: reqId,
-          originContext: context.id,
-          section: context.sectionLabel,
-          action: "fetch_licensed_images",
-          subjects: subjects.length > 0 ? subjects : [text],
-          licenseFilter: ["editorial", "comercial"],
-          destination: "banco/licenciadas",
-          callbackUrl,
-          demoMode: true,
-        }
-      : {
-          requestId: reqId,
-          originContext: context.id,
-          section: context.sectionLabel,
-          command: text,
-          callbackUrl,
-          demoMode: true,
-        };
-
-    const callbackPayload: Record<string, unknown> = isImgBank
-      ? {
-          requestId: reqId,
-          status: "queued",
-          httpCode: 202,
-          provider: "media-licensing-bridge (simulado)",
-          matchedSubjects: subjects.length > 0 ? subjects : [text],
-          message: "Pronto habrá resultados disponibles en el Banco de imágenes.",
-          eta: "próximamente",
-          receivedAt: new Date(now + 3400).toISOString(),
-        }
-      : {
-          requestId: reqId,
-          status: "queued",
-          httpCode: 202,
-          context: context.sectionLabel,
-          message: "Orden recibida por el Núcleo Central. Pronto habrá resultados.",
-          receivedAt: new Date(now + 3400).toISOString(),
-        };
-
-    const summaryText = isImgBank
-      ? `Petición enviada al servicio de imágenes con licencia para: ${subjectLabel}. Pronto habrá resultados disponibles en tu sección Banco → Licenciadas. (Solo demostración, sin conexión real).`
-      : `El Núcleo Central recibió tu orden desde "${context.sectionLabel}" y dejó la petición en cola. Pronto habrá resultados en esta misma conversación. (Solo demostración, sin conexión real).`;
-
+    const list = subjects.length > 0 ? subjects : ["Imágenes solicitadas"];
     const reqMsgId = makeMsgId();
     const requestMsg: ChatMessage = {
       id: reqMsgId,
       kind: "request",
-      timestamp: now + 50,
+      timestamp: now,
       request: {
         id: reqId,
         method: "POST",
-        endpoint,
-        callbackUrl,
+        endpoint: "/api/media-hub/licensed-search",
+        callbackUrl: "/api/callbacks/media-bank",
         stage: "dispatching",
-        subjects,
-        summaryText,
-        payload,
-        callbackPayload,
-        isImageBank: isImgBank,
+        subjects: list,
+        summaryText: `Petición enviada al servicio de imágenes con licencia para: ${list.join(", ")}. Pronto habrá resultados en Banco → Licenciadas. (Solo demostración).`,
+        payload: {
+          requestId: reqId,
+          originContext: context.id,
+          action: "fetch_licensed_images",
+          subjects: list,
+          licenseFilter: ["editorial", "comercial"],
+          callbackUrl: "/api/callbacks/media-bank",
+          demoMode: true,
+        },
+        callbackPayload: {
+          requestId: reqId,
+          status: "queued",
+          httpCode: 202,
+          matchedSubjects: list,
+          message: "Pronto habrá resultados disponibles en el Banco de imágenes.",
+          receivedAt: new Date(now + 3100).toISOString(),
+        },
       },
     };
-
-    setMessages((prev) => [...prev, userMsg, requestMsg]);
-
-    // Simulated async API & callback lifecycle (no real network calls)
-    const t1 = window.setTimeout(() => advanceRequestStage(reqMsgId, "sending"), 700);
-    const t2 = window.setTimeout(() => advanceRequestStage(reqMsgId, "awaiting_callback"), 1950);
+    setMessages((prev) => [...prev, requestMsg]);
+    const t1 = window.setTimeout(() => advanceRequestStage(reqMsgId, "sending"), 650);
+    const t2 = window.setTimeout(() => advanceRequestStage(reqMsgId, "awaiting_callback"), 1750);
     const t3 = window.setTimeout(() => {
       advanceRequestStage(reqMsgId, "accepted");
-      onNotify?.(
-        isImgBank
-          ? "Callback demo recibido: pronto habrá resultados en el Banco."
-          : "Callback demo recibido por el Núcleo Central."
-      );
-    }, 3300);
-
+      onNotify?.("Callback demo recibido: pronto habrá resultados en el Banco.");
+    }, 3000);
     timersRef.current.push(t1, t2, t3);
+  };
+
+  const handleSend = async (rawText?: string) => {
+    const text = (rawText ?? input).trim();
+    if (!text || busy) return;
+    if (!rawText) setInput("");
+
+    const userMsg: ChatMessage = {
+      id: makeMsgId(),
+      kind: "user",
+      text,
+      timestamp: Date.now(),
+    };
+    setMessages((prev) => [...prev, userMsg]);
+    setBusy(true);
+    setMood("thinking");
+
+    const historyPayload = messages
+      .filter((m): m is Extract<ChatMessage, { kind: "user" | "companion" }> =>
+        m.kind === "user" || (m.kind === "companion" && !m.error)
+      )
+      .slice(-8)
+      .map((m) => ({
+        role: m.kind === "user" ? "user" : "assistant",
+        text: m.text,
+      }));
+
+    try {
+      const res = await fetch("/api/ai/companion", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          message: text,
+          history: historyPayload,
+          context: {
+            sectionId: context.id,
+            sectionLabel: context.sectionLabel,
+            detail: context.detail,
+            ...(context.snapshot || {}),
+          },
+        }),
+      });
+      const data = (await res.json()) as {
+        reply?: string;
+        mood?: MascotMood;
+        actions?: CompanionAction[];
+        error?: string;
+      };
+
+      if (!res.ok) {
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: makeMsgId(),
+            kind: "companion",
+            text: data.error || "No pude conectar con Lumi en este momento. Intenta de nuevo.",
+            error: true,
+            timestamp: Date.now(),
+          },
+        ]);
+        setMood("idle");
+        return;
+      }
+
+      const appliedLabels: string[] = [];
+      let queuedSubjects: string[] | null = null;
+      if (Array.isArray(data.actions)) {
+        for (const action of data.actions) {
+          if (action.type === "queue_licensed_image") {
+            queuedSubjects = action.subjects || [];
+            appliedLabels.push(action.label || "Búsqueda con licencia en cola");
+          } else if (onExecuteAction) {
+            const feedback = onExecuteAction(action);
+            appliedLabels.push(feedback || action.label);
+          }
+        }
+      }
+
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: makeMsgId(),
+          kind: "companion",
+          text: data.reply || "¡Listo!",
+          actions: appliedLabels.length > 0 ? appliedLabels : undefined,
+          timestamp: Date.now(),
+        },
+      ]);
+
+      if (queuedSubjects) {
+        enqueueLicensedImageDemo(queuedSubjects);
+      }
+
+      if (appliedLabels.length > 0 || data.mood === "happy") {
+        pulseHappy();
+      } else {
+        setMood("idle");
+      }
+    } catch {
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: makeMsgId(),
+          kind: "companion",
+          text: "Hubo un error de red al hablar con Lumi. Revisa tu conexión e intenta otra vez.",
+          error: true,
+          timestamp: Date.now(),
+        },
+      ]);
+      setMood("idle");
+    } finally {
+      setBusy(false);
+    }
   };
 
   const handleClear = () => {
     timersRef.current.forEach((id) => window.clearTimeout(id));
     timersRef.current = [];
+    setMood("idle");
     setMessages([
       {
         id: makeMsgId(),
-        kind: "core",
-        text: `Conversación reiniciada. Núcleo Central sincronizado con "${context.sectionLabel}".`,
+        kind: "companion",
+        text: `¡Listo! Empezamos de cero en "${context.sectionLabel}". ¿Qué creamos hoy?`,
         timestamp: Date.now(),
       },
     ]);
   };
 
   return (
-    <div className="fixed right-5 bottom-5 z-50 flex flex-col items-end gap-3">
+    <div className="fixed right-5 bottom-4 z-50 flex flex-col items-end gap-2">
       {open && (
         <section
-          aria-label="Chat con Núcleo Central"
-          className="flex h-[min(560px,calc(100vh-5.5rem))] w-[min(410px,calc(100vw-2rem))] flex-col overflow-hidden rounded-2xl border border-border-strong bg-panel shadow-2xl"
+          aria-label="Chat con Lumi"
+          className="flex h-[min(560px,calc(100vh-8rem))] w-[min(410px,calc(100vw-2rem))] flex-col overflow-hidden rounded-2xl border border-border-strong bg-panel shadow-2xl"
         >
-          {/* Header with active context */}
+          {/* Header with Lumi mascot & live context */}
           <header className="shrink-0 border-b border-border bg-card px-4 py-3">
             <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <div className="relative flex size-8 shrink-0 items-center justify-center rounded-xl bg-brand text-brand-foreground shadow-sm">
-                  <Cpu className="size-4" />
-                  <span className="absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full border-2 border-card bg-emerald-500" />
-                </div>
+              <div className="flex min-w-0 items-center gap-2">
+                <SparkMascot mood={mood} size={36} unread={unread} className="-my-1 shrink-0" />
                 <div className="min-w-0">
                   <div className="flex items-center gap-1.5">
-                    <h2 className="truncate text-sm font-bold text-foreground">
-                      Núcleo Central
-                    </h2>
-                    <span className="rounded bg-sun/20 px-1.5 py-0.5 text-[9px] font-semibold text-sun uppercase">
-                      Demo
+                    <h2 className="truncate text-sm font-bold text-foreground">Lumi</h2>
+                    <span className="inline-flex items-center gap-1 rounded bg-sun/20 px-1.5 py-0.5 text-[9px] font-semibold uppercase text-sun">
+                      <Sparkles className="size-2.5" />
+                      {mood === "thinking" ? "Pensando…" : "En vivo"}
                     </span>
                   </div>
                   <p className="truncate text-[11px] text-muted-foreground">
-                    Simulación de mensajes y callbacks
+                    {context.sectionLabel} · {context.detail}
                   </p>
                 </div>
               </div>
-              <div className="flex items-center gap-1 shrink-0">
+              <div className="flex shrink-0 items-center gap-1">
                 <button
                   type="button"
                   onClick={handleClear}
-                  title="Limpiar conversación"
+                  title="Reiniciar conversación"
                   className="flex size-7 items-center justify-center rounded-lg text-muted-foreground hover:bg-elevated hover:text-foreground"
                 >
                   <Trash2 className="size-3.5" />
@@ -496,31 +524,21 @@ export function CoreChatBubble({
                 <button
                   type="button"
                   onClick={() => setOpen(false)}
-                  title="Minimizar chat"
+                  title="Minimizar"
                   className="flex size-7 items-center justify-center rounded-lg text-muted-foreground hover:bg-elevated hover:text-foreground"
                 >
                   <X className="size-4" />
                 </button>
               </div>
             </div>
-
-            {/* Contextual awareness strip */}
-            <div className="mt-2.5 flex items-center gap-2 rounded-lg border border-border bg-elevated/80 px-2.5 py-1.5 text-[11px]">
-              <Radio className="size-3.5 shrink-0 text-brand" />
-              <div className="min-w-0 truncate">
-                <span className="font-semibold text-foreground">{context.sectionLabel}</span>
-                <span className="mx-1.5 text-muted-foreground">·</span>
-                <span className="text-muted-foreground">{context.detail}</span>
-              </div>
-            </div>
           </header>
 
-          {/* Messages */}
+          {/* Conversation */}
           <div className="flex-1 space-y-3 overflow-y-auto px-3.5 py-3">
             {messages.map((msg) => {
               if (msg.kind === "context") {
                 return (
-                  <div key={msg.id} className="flex justify-center py-1">
+                  <div key={msg.id} className="flex justify-center py-0.5">
                     <span className="rounded-full border border-border bg-elevated/70 px-3 py-0.5 text-[10px] font-medium text-muted-foreground">
                       {msg.label}
                     </span>
@@ -539,14 +557,33 @@ export function CoreChatBubble({
                   </div>
                 );
               }
-              if (msg.kind === "core") {
+              if (msg.kind === "companion") {
                 return (
-                  <div key={msg.id} className="flex flex-col items-start gap-0.5">
-                    <div className="max-w-[90%] rounded-2xl rounded-bl-sm border border-border bg-card px-3.5 py-2.5 text-xs leading-relaxed text-foreground">
-                      {msg.text}
+                  <div key={msg.id} className="flex flex-col items-start gap-1">
+                    <div
+                      className={`max-w-[92%] space-y-2 rounded-2xl rounded-bl-sm border px-3.5 py-2.5 text-xs leading-relaxed ${
+                        msg.error
+                          ? "border-danger/35 bg-danger/10 text-danger"
+                          : "border-border bg-card text-foreground"
+                      }`}
+                    >
+                      <p className="whitespace-pre-wrap">{msg.text}</p>
+                      {msg.actions && msg.actions.length > 0 && (
+                        <div className="flex flex-wrap gap-1 pt-0.5">
+                          {msg.actions.map((label, i) => (
+                            <span
+                              key={`${msg.id}-act-${i}`}
+                              className="inline-flex items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-500/12 px-2 py-0.5 text-[10px] font-semibold text-emerald-600 dark:text-emerald-400"
+                            >
+                              <CheckCircle2 className="size-3" />
+                              {label}
+                            </span>
+                          ))}
+                        </div>
+                      )}
                     </div>
                     <span className="pl-1 font-mono text-[9px] text-muted-foreground">
-                      Núcleo · {formatClock(msg.timestamp)}
+                      Lumi · {formatClock(msg.timestamp)}
                     </span>
                   </div>
                 );
@@ -555,23 +592,31 @@ export function CoreChatBubble({
                 <div key={msg.id} className="flex flex-col items-start gap-0.5">
                   <RequestSimulationCard request={msg.request} />
                   <span className="pl-1 font-mono text-[9px] text-muted-foreground">
-                    Núcleo · {formatClock(msg.timestamp)}
+                    Lumi · {formatClock(msg.timestamp)}
                   </span>
                 </div>
               );
             })}
+
+            {busy && (
+              <div className="flex items-center gap-2 pl-1 text-[11px] text-muted-foreground">
+                <Loader2 className="size-3.5 animate-spin text-sun" />
+                <span>Lumi está pensando…</span>
+              </div>
+            )}
             <div ref={scrollEndRef} />
           </div>
 
-          {/* Contextual suggested prompts */}
+          {/* Suggested natural-language prompts */}
           <div className="shrink-0 border-t border-border bg-card/60 px-3 pt-2">
             <div className="flex gap-1.5 overflow-x-auto pb-2">
               {context.suggestedPrompts.map((prompt) => (
                 <button
                   key={prompt}
                   type="button"
-                  onClick={() => handleSend(prompt)}
-                  className="shrink-0 rounded-full border border-border bg-elevated px-2.5 py-1 text-[10px] font-medium text-foreground transition-colors hover:border-brand/60 hover:text-brand whitespace-nowrap"
+                  disabled={busy}
+                  onClick={() => void handleSend(prompt)}
+                  className="shrink-0 rounded-full border border-border bg-elevated px-2.5 py-1 text-[10px] font-medium whitespace-nowrap text-foreground transition-colors hover:border-brand/60 hover:text-brand disabled:opacity-45"
                 >
                   {prompt}
                 </button>
@@ -579,11 +624,11 @@ export function CoreChatBubble({
             </div>
           </div>
 
-          {/* Input composer */}
+          {/* Input */}
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              handleSend();
+              void handleSend();
             }}
             className="flex shrink-0 items-center gap-2 border-t border-border bg-card p-3"
           >
@@ -591,43 +636,39 @@ export function CoreChatBubble({
               type="text"
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              placeholder={`Escribe una orden para ${context.shortLabel}…`}
-              className="h-9 flex-1 rounded-lg border border-border bg-elevated px-3 text-xs text-foreground placeholder:text-muted-foreground outline-none focus:border-brand"
+              disabled={busy}
+              placeholder={`Pídele cualquier cosa a Lumi…`}
+              className="h-9 flex-1 rounded-lg border border-border bg-elevated px-3 text-xs text-foreground placeholder:text-muted-foreground outline-none focus:border-brand disabled:opacity-60"
             />
             <button
               type="submit"
-              disabled={!input.trim()}
-              aria-label="Enviar mensaje"
+              disabled={!input.trim() || busy}
+              aria-label="Enviar mensaje a Lumi"
               className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-brand text-brand-foreground transition-colors hover:bg-brand-hover disabled:opacity-40"
             >
-              <Send className="size-4" />
+              {busy ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4" />}
             </button>
           </form>
         </section>
       )}
 
-      {/* Floating Toggle Bubble */}
+      {/* Floating Pokémon-like Companion Toggle with soft light sparkles */}
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        aria-label={open ? "Cerrar chat del Núcleo Central" : "Abrir chat del Núcleo Central"}
-        className="group relative flex h-12 items-center gap-2.5 rounded-full border border-border-strong bg-card pr-4 pl-3 text-xs font-semibold text-foreground shadow-xl transition-all hover:border-brand hover:bg-elevated"
+        aria-label={open ? "Cerrar chat con Lumi" : "Hablar con Lumi"}
+        title={`Lumi · ${context.shortLabel}`}
+        className="group relative flex cursor-pointer items-center justify-center bg-transparent p-0 transition-transform duration-200 hover:scale-105 focus:outline-none active:scale-95"
       >
-        <span className="relative flex size-7 items-center justify-center rounded-full bg-brand text-brand-foreground">
-          {open ? <X className="size-4" /> : <Cpu className="size-4" />}
-          {!open && (
-            <span
-              className={`absolute -top-0.5 -right-0.5 size-2.5 rounded-full border-2 border-card ${
-                unread ? "animate-ping bg-sun" : "bg-emerald-500"
-              }`}
-            />
-          )}
-        </span>
-        <span className="flex flex-col items-start leading-tight">
-          <span>Núcleo</span>
-          <span className="text-[10px] font-normal text-muted-foreground">
-            {context.shortLabel}
-          </span>
+        <SparkMascot mood={open ? (busy ? "thinking" : mood) : mood} size={74} unread={unread} />
+        {unread && !open && (
+          <span
+            aria-hidden="true"
+            className="absolute top-3 right-1 size-2.5 animate-ping rounded-full bg-sun"
+          />
+        )}
+        <span className="pointer-events-none absolute -top-2 right-full mr-2 hidden whitespace-nowrap rounded-lg border border-border-strong bg-card px-2.5 py-1 text-[11px] font-semibold text-foreground shadow-lg group-hover:block">
+          {open ? "Cerrar Lumi" : `Lumi · ${context.shortLabel}`}
         </span>
       </button>
     </div>

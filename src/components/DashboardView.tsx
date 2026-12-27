@@ -1,10 +1,15 @@
 import { useRef, useState } from "react";
 import {
+  Archive,
   ArrowRight,
+  AudioLines,
+  BookmarkPlus,
+  Clapperboard,
   Copy,
   Cpu,
   Database,
   Eraser,
+  ExternalLink,
   FileUp,
   Film,
   Focus,
@@ -13,46 +18,82 @@ import {
   Home,
   Image as ImageIcon,
   LayoutTemplate,
+  Link2,
   Moon,
   Play,
   Plug,
   Plus,
   Scissors,
+  Sparkles,
   Sun,
   Trash2,
+  UserRound,
   Wand2,
 } from "lucide-react";
+import { ArchivosTab } from "./ArchivosTab";
+import { AudioToolsTab } from "./AudioToolsTab";
 import { ImageBankTab } from "./ImageBankTab";
+import { ImageLabTab } from "./ImageLabTab";
 import { Logo } from "./Logo";
 import { McpConnectTab } from "./McpConnectTab";
 import { ResolvedImage } from "./MediaTag";
+import { ModelStudioTab } from "./ModelStudioTab";
 import { PresentationModal } from "./PresentationModal";
 import { ProjectsHubTab } from "./ProjectsHubTab";
 import { QuickMagicToolModal } from "./QuickMagicToolModal";
 import { RemoveBgModal } from "./RemoveBgModal";
+import { SaveAsTemplateModal } from "./SaveAsTemplateModal";
+import { VideoContentLab } from "./VideoContentLab";
+import { VideoToolsTab, type VideoToolsInitialRequest } from "./VideoToolsTab";
 import {
   FREE_MODEL_CATEGORIES,
   FREE_MODELS,
   type FreeModelCategory,
 } from "@/src/lib/freeModels";
+import {
+  detectMediaLinkInfo,
+  probeRemoteImage,
+  probeRemoteVideo,
+  sanitizeExternalUrl,
+} from "@/src/lib/links";
 import type { StudioTheme } from "@/src/lib/storage";
-import { TEMPLATES, type StudioTemplate } from "@/src/lib/templates";
+import {
+  TEMPLATE_TAG_LABELS,
+  TEMPLATES,
+  isEcommerceTag,
+  type StudioTemplate,
+} from "@/src/lib/templates";
 import {
   FORMAT_PRESETS,
   fillToCss,
   getTotalDuration,
   makeBlankScene,
+  makeImage,
+  makeVideo,
   newId,
   type EcosystemChannelKey,
   type EcosystemProject,
   type FormatPreset,
   type LicensedAsset,
+  type MediaAsset,
   type ProjectCategory,
   type StudioProject,
   type TemplateTag,
+  type UserTemplate,
+  type VirtualModel,
 } from "@/src/lib/types";
 
-export type DashboardTab = "inicio" | "proyectos" | "plantillas" | "banco" | "design" | "video" | "mcp";
+export type DashboardTab =
+  | "inicio"
+  | "proyectos"
+  | "archivos"
+  | "plantillas"
+  | "banco"
+  | "design"
+  | "image-lab"
+  | "video"
+  | "model-studio"
+  | "mcp";
 
 function formatRelativeDate(ts: number): string {
   const diffMin = Math.floor((Date.now() - ts) / 60000);
@@ -168,6 +209,7 @@ function SceneMiniPreview({ project }: { project: StudioProject }) {
 
 const TEMPLATE_FILTERS: { id: "todas" | TemplateTag; label: string }[] = [
   { id: "todas", label: "Todas" },
+  { id: "ecommerce", label: "E-commerce y Dropshipping" },
   { id: "noticias", label: "Noticias" },
   { id: "curiosidades", label: "Curiosidades" },
   { id: "trivias", label: "Trivias" },
@@ -176,13 +218,25 @@ const TEMPLATE_FILTERS: { id: "todas" | TemplateTag; label: string }[] = [
   { id: "video", label: "Reels y Video" },
 ];
 
+const ECOM_SUB_FILTERS: { id: TemplateTag; label: string }[] = [
+  { id: "ecommerce", label: "Todo E-commerce" },
+  { id: "producto-pagina", label: "Página de producto" },
+  { id: "producto-post", label: "Post de producto" },
+  { id: "producto-historia", label: "Historia / Reel" },
+  { id: "producto-web", label: "Web de producto" },
+  { id: "producto-review", label: "Review / Reseñas" },
+];
+
 const NAV_ITEMS: { id: DashboardTab; label: string; icon: typeof Home }[] = [
   { id: "inicio", label: "Inicio", icon: Home },
   { id: "proyectos", label: "Proyectos", icon: FolderKanban },
+  { id: "archivos", label: "Archivos", icon: Archive },
   { id: "plantillas", label: "Plantillas", icon: LayoutTemplate },
-  { id: "banco", label: "Banco", icon: Database },
+  { id: "banco", label: "Assets", icon: Database },
   { id: "design", label: "Diseño", icon: ImageIcon },
+  { id: "image-lab", label: "Image Lab", icon: Sparkles },
   { id: "video", label: "Video", icon: Film },
+  { id: "model-studio", label: "Models", icon: UserRound },
   { id: "mcp", label: "MCP", icon: Plug },
 ];
 
@@ -190,16 +244,24 @@ export function DashboardView({
   projects,
   ecosystems,
   licensedAssets,
+  userTemplates,
+  models,
   activeTab,
   onTabChange,
   theme,
   onToggleTheme,
   onOpenProject,
   onCreateProject,
+  onUpdateProject,
+  onSyncProjectsBatch,
   onCreateFromImage,
   onDuplicateProject,
   onDeleteProject,
   onImportProject,
+  onSaveUserTemplate,
+  onDeleteUserTemplate,
+  onSaveModel,
+  onDeleteModel,
   onSaveEcosystem,
   onDeleteEcosystem,
   onSaveLicensed,
@@ -211,12 +273,16 @@ export function DashboardView({
   projects: StudioProject[];
   ecosystems: EcosystemProject[];
   licensedAssets: LicensedAsset[];
+  userTemplates: UserTemplate[];
+  models: VirtualModel[];
   activeTab: DashboardTab;
   onTabChange: (tab: DashboardTab) => void;
   theme: StudioTheme;
   onToggleTheme: () => void;
   onOpenProject: (id: string) => void;
   onCreateProject: (project: StudioProject) => void;
+  onUpdateProject: (project: StudioProject) => void;
+  onSyncProjectsBatch: (projects: StudioProject[], message: string) => void;
   onCreateFromImage: (
     src: string,
     name: string,
@@ -228,6 +294,10 @@ export function DashboardView({
   onDuplicateProject: (id: string) => void;
   onDeleteProject: (id: string) => void;
   onImportProject: (project: StudioProject) => void;
+  onSaveUserTemplate: (tpl: UserTemplate) => void;
+  onDeleteUserTemplate: (id: string) => void;
+  onSaveModel: (model: VirtualModel) => void;
+  onDeleteModel: (id: string) => void;
   onSaveEcosystem: (eco: EcosystemProject) => void;
   onDeleteEcosystem: (id: string) => void;
   onSaveLicensed: (asset: LicensedAsset) => void;
@@ -237,6 +307,10 @@ export function DashboardView({
   onNotify: (msg: string) => void;
 }) {
   const [designSubFilter, setDesignSubFilter] = useState<"todos" | "redes" | "blog">("todos");
+  const [videoSubMode, setVideoSubMode] = useState<
+    "projects" | "content-lab" | "video-tools" | "audio-tools"
+  >("projects");
+  const [videoToolsReq, setVideoToolsReq] = useState<VideoToolsInitialRequest | null>(null);
   const [templateFilter, setTemplateFilter] = useState<"todas" | TemplateTag>("todas");
   const [assignEcoId, setAssignEcoId] = useState<string>("");
   const [modelCategory, setModelCategory] = useState<"todos" | FreeModelCategory>("todos");
@@ -254,6 +328,11 @@ export function DashboardView({
     name?: string;
   } | null>(null);
   const [previewProject, setPreviewProject] = useState<StudioProject | null>(null);
+  const [templateSourceProject, setTemplateSourceProject] = useState<StudioProject | null>(null);
+  const [linkModalOpen, setLinkModalOpen] = useState(false);
+  const [linkUrl, setLinkUrl] = useState("");
+  const [linkTitle, setLinkTitle] = useState("");
+  const [linkBusy, setLinkBusy] = useState(false);
 
   const importRef = useRef<HTMLInputElement>(null);
   const removeBgFileRef = useRef<HTMLInputElement>(null);
@@ -279,10 +358,15 @@ export function DashboardView({
     ? FORMAT_PRESETS.filter((p) => p.category === "video")
     : FORMAT_PRESETS.filter((p) => p.category !== "video");
 
-  const hubTemplates =
-    templateFilter === "todas"
-      ? TEMPLATES
-      : TEMPLATES.filter((t) => t.tag === templateFilter || t.category === templateFilter);
+  const matchTemplateFilter = (tag?: TemplateTag, category?: ProjectCategory) => {
+    if (templateFilter === "todas") return true;
+    if (templateFilter === "ecommerce") return isEcommerceTag(tag);
+    return tag === templateFilter || category === templateFilter;
+  };
+
+  const hubTemplates = TEMPLATES.filter((t) => matchTemplateFilter(t.tag, t.category));
+  const filteredUserTemplates = userTemplates.filter((u) => matchTemplateFilter(u.tag, u.category));
+  const showEcomSubFilters = isEcommerceTag(templateFilter === "todas" ? undefined : templateFilter);
 
   const visibleModels =
     modelCategory === "todos"
@@ -701,9 +785,9 @@ export function DashboardView({
                   className="flex items-center justify-between rounded-xl border border-border bg-card p-4 text-left transition-colors hover:border-brand/60"
                 >
                   <div>
-                    <div className="text-xs font-medium text-muted-foreground">Banco de imágenes</div>
+                    <div className="text-xs font-medium text-muted-foreground">Biblioteca de Assets</div>
                     <div className="mt-0.5 text-xl font-bold text-foreground tabular-nums">
-                      Bucket · Banco · Lic.
+                      Assets · Banco · Lic.
                     </div>
                     <div className="text-[11px] text-muted-foreground">
                       {licensedAssets.length} licencias registradas
@@ -832,6 +916,27 @@ export function DashboardView({
             />
           )}
 
+          {/* ================= ARCHIVOS (TRABAJOS GUARDADOS) ================= */}
+          {activeTab === "archivos" && (
+            <ArchivosTab
+              projects={projects}
+              ecosystems={ecosystems}
+              userTemplates={userTemplates}
+              models={models}
+              onOpenProject={onOpenProject}
+              onCreateProject={onCreateProject}
+              onCreateFromImage={onCreateFromImage}
+              onUpdateProject={onUpdateProject}
+              onDuplicateProject={onDuplicateProject}
+              onDeleteProject={onDeleteProject}
+              onPreviewProject={(proj) => setPreviewProject(proj)}
+              onRequestSaveTemplate={(proj) => setTemplateSourceProject(proj)}
+              onDeleteUserTemplate={onDeleteUserTemplate}
+              onNavigateModels={() => onTabChange("model-studio")}
+              onNotify={onNotify}
+            />
+          )}
+
           {/* ================= PLANTILLAS ================= */}
           {activeTab === "plantillas" && (
             <section className="space-y-6 pb-8">
@@ -864,27 +969,172 @@ export function DashboardView({
                 )}
               </div>
 
-              <div className="flex flex-wrap items-center gap-1.5">
-                {TEMPLATE_FILTERS.map((f) => (
-                  <button
-                    key={f.id}
-                    type="button"
-                    onClick={() => setTemplateFilter(f.id)}
-                    className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
-                      templateFilter === f.id
-                        ? "border-brand bg-brand text-brand-foreground"
-                        : "border-border bg-card text-muted-foreground hover:text-foreground"
-                    }`}
-                  >
-                    {f.label}
-                  </button>
-                ))}
+              <div className="space-y-2.5">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {TEMPLATE_FILTERS.map((f) => {
+                    const isActive =
+                      f.id === "ecommerce"
+                        ? showEcomSubFilters
+                        : templateFilter === f.id;
+                    const count =
+                      f.id === "todas"
+                        ? TEMPLATES.length
+                        : f.id === "ecommerce"
+                          ? TEMPLATES.filter((t) => isEcommerceTag(t.tag)).length
+                          : TEMPLATES.filter((t) => t.tag === f.id || t.category === f.id).length;
+                    return (
+                      <button
+                        key={f.id}
+                        type="button"
+                        onClick={() => setTemplateFilter(f.id)}
+                        className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                          isActive
+                            ? "border-brand bg-brand text-brand-foreground"
+                            : "border-border bg-card text-muted-foreground hover:text-foreground"
+                        }`}
+                      >
+                        <span>{f.label}</span>
+                        <span
+                          className={`font-mono text-[10px] tabular-nums ${
+                            isActive ? "text-brand-foreground/80" : "text-muted-foreground/70"
+                          }`}
+                        >
+                          {count}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {showEcomSubFilters && (
+                  <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-brand/25 bg-brand/5 p-2">
+                    {ECOM_SUB_FILTERS.map((sub) => {
+                      const active = templateFilter === sub.id;
+                      const count =
+                        sub.id === "ecommerce"
+                          ? TEMPLATES.filter((t) => isEcommerceTag(t.tag)).length
+                          : TEMPLATES.filter((t) => t.tag === sub.id).length;
+                      return (
+                        <button
+                          key={sub.id}
+                          type="button"
+                          onClick={() => setTemplateFilter(sub.id)}
+                          className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                            active
+                              ? "bg-card text-brand shadow-xs"
+                              : "text-muted-foreground hover:bg-card/60 hover:text-foreground"
+                          }`}
+                        >
+                          <span>{sub.label}</span>
+                          <span className="font-mono text-[10px] tabular-nums opacity-75">
+                            {count}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
+
+              {/* User-saved templates converted from edits */}
+              {filteredUserTemplates.length > 0 && (
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h2 className="text-base font-bold text-foreground">
+                      Tus plantillas guardadas ({filteredUserTemplates.length})
+                    </h2>
+                  </div>
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                    {filteredUserTemplates
+                      .map((ut) => (
+                        <div
+                          key={ut.id}
+                          className="group flex flex-col overflow-hidden rounded-xl border border-brand/40 bg-card text-left transition-colors hover:border-brand"
+                        >
+                          <div className="relative flex h-44 w-full items-center justify-center overflow-hidden bg-stage p-4">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const now = Date.now();
+                                const fresh: StudioProject = {
+                                  ...JSON.parse(JSON.stringify(ut.project)),
+                                  id: newId(),
+                                  title: ut.name,
+                                  ecosystemId: assignEcoId || undefined,
+                                  createdAt: now,
+                                  updatedAt: now,
+                                };
+                                onCreateProject(fresh);
+                                onNotify(`Proyecto creado desde "${ut.name}".`);
+                              }}
+                              className="flex h-full w-full items-center justify-center"
+                            >
+                              <SceneMiniPreview project={ut.project} />
+                            </button>
+                            <span className="absolute top-2.5 left-2.5 rounded-md bg-brand px-2 py-0.5 text-[10px] font-semibold text-white">
+                              Propia
+                            </span>
+                            <span className="absolute top-2.5 right-2.5 rounded-md bg-black/70 px-2 py-0.5 text-[10px] font-semibold text-white">
+                              {TEMPLATE_TAG_LABELS[ut.tag] || ut.tag}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setPreviewProject(ut.project);
+                              }}
+                              className="absolute right-2.5 bottom-2.5 flex items-center gap-1 rounded-full border border-white/20 bg-black/75 px-2.5 py-1 text-[10px] font-semibold text-white opacity-0 hover:bg-brand group-hover:opacity-100"
+                            >
+                              <Play className="size-3" />
+                              Vista previa
+                            </button>
+                          </div>
+                          <div className="flex items-start justify-between gap-2 border-t border-border px-4 py-3">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const now = Date.now();
+                                const fresh: StudioProject = {
+                                  ...JSON.parse(JSON.stringify(ut.project)),
+                                  id: newId(),
+                                  title: ut.name,
+                                  ecosystemId: assignEcoId || undefined,
+                                  createdAt: now,
+                                  updatedAt: now,
+                                };
+                                onCreateProject(fresh);
+                                onNotify(`Proyecto creado desde "${ut.name}".`);
+                              }}
+                              className="min-w-0 flex-1 text-left"
+                            >
+                              <div className="truncate text-sm font-semibold text-foreground group-hover:text-brand">
+                                {ut.name}
+                              </div>
+                              <div className="mt-0.5 font-mono text-[11px] text-muted-foreground tabular-nums">
+                                {ut.formatLabel} · {ut.project.scenes.length}{" "}
+                                {ut.category === "video" ? "esc." : "pág."}
+                              </div>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onDeleteUserTemplate(ut.id)}
+                              title="Eliminar plantilla guardada"
+                              className="flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-elevated hover:text-danger"
+                            >
+                              <Trash2 className="size-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                  </div>
+                </div>
+              )}
 
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
                 {hubTemplates.map((tpl) => {
                   const previewProj = tpl.build();
-                  const badgeText = tpl.tag || tpl.category;
+                  const badgeKey = tpl.tag || tpl.category;
+                  const badgeText = TEMPLATE_TAG_LABELS[badgeKey] || badgeKey;
                   return (
                     <div
                       key={tpl.id}
@@ -898,7 +1148,7 @@ export function DashboardView({
                         >
                           <SceneMiniPreview project={previewProj} />
                         </button>
-                        <span className="absolute top-2.5 right-2.5 rounded-md bg-black/70 px-2 py-0.5 text-[10px] font-semibold text-white capitalize backdrop-blur-xs">
+                        <span className="absolute top-2.5 right-2.5 rounded-md bg-black/70 px-2 py-0.5 text-[10px] font-semibold text-white backdrop-blur-xs">
                           {badgeText}
                         </span>
                         <button
@@ -938,21 +1188,174 @@ export function DashboardView({
             </section>
           )}
 
-          {/* ================= BANCO DE IMÁGENES ================= */}
+          {/* ================= BIBLIOTECA DE ASSETS ================= */}
           {activeTab === "banco" && (
             <ImageBankTab
               licensedAssets={licensedAssets}
               onSaveLicensed={onSaveLicensed}
               onDeleteLicensed={onDeleteLicensed}
               onUseInDesign={(src, name, w, h) => onCreateFromImage(src, name, w, h)}
+              onUseMediaInVideo={(asset: MediaAsset) => {
+                const now = Date.now();
+                const isH = (asset.width || 1080) > (asset.height || 1920) * 1.1;
+                const w = isH ? 1920 : 1080;
+                const h = isH ? 1080 : 1920;
+                const dur = Math.max(4, Math.round(asset.duration || 8));
+                const scene = makeBlankScene({ kind: "solid", color: "#121318" }, dur);
+                const audioTracks: StudioProject["audioTracks"] = [];
+                if (asset.kind === "video") {
+                  scene.elements.push(
+                    makeVideo({
+                      src: `indexeddb://${asset.id}`,
+                      name: asset.name,
+                      mediaDuration: asset.duration || dur,
+                      x: 0,
+                      y: 0,
+                      w,
+                      h,
+                      fit: "contain",
+                    })
+                  );
+                } else {
+                  audioTracks.push({
+                    id: newId(),
+                    name: asset.name,
+                    src: `indexeddb://${asset.id}`,
+                    startTime: 0,
+                    duration: dur,
+                    mediaDuration: asset.duration || dur,
+                    volume: 1,
+                    fadeIn: 0,
+                    fadeOut: 0.4,
+                    muted: false,
+                  });
+                }
+                onCreateProject({
+                  id: newId(),
+                  title: asset.name.replace(/\.[^.]+$/, "") || "Video desde Assets",
+                  category: "video",
+                  width: w,
+                  height: h,
+                  createdAt: now,
+                  updatedAt: now,
+                  scenes: [scene],
+                  audioTracks,
+                });
+              }}
+              onOpenInVideoTools={(assetId, tool) => {
+                setVideoToolsReq({ tool, assetId, key: Date.now() });
+                setVideoSubMode("video-tools");
+                onTabChange("video");
+              }}
               onOpenRemoveBg={(src, name) => setRemoveBgTarget({ src, name })}
               onOpenMagicTool={(mode, src, name) => setMagicTarget({ mode, src, name })}
               onNotify={onNotify}
             />
           )}
 
+          {/* ================= IMAGE LAB ================= */}
+          {activeTab === "image-lab" && (
+            <ImageLabTab
+              ecosystems={ecosystems}
+              licensedAssets={licensedAssets}
+              models={models}
+              onCreateProject={onCreateProject}
+              onSyncProjectsBatch={onSyncProjectsBatch}
+              onRequestSaveTemplate={(proj) => setTemplateSourceProject(proj)}
+              onNotify={onNotify}
+            />
+          )}
+
           {/* ================= DISEÑO Y BLOG / REELS Y VIDEO ================= */}
           {(activeTab === "design" || activeTab === "video") && (
+            <>
+              {isVideoArea && (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card p-2">
+                  <div className="flex flex-wrap items-center gap-1 rounded-lg bg-elevated/80 p-1">
+                    <button
+                      type="button"
+                      onClick={() => setVideoSubMode("projects")}
+                      className={`flex h-8 items-center gap-1.5 rounded-md px-3 text-xs font-semibold transition-colors whitespace-nowrap ${
+                        videoSubMode === "projects"
+                          ? "bg-card text-foreground shadow-sm"
+                          : "text-muted-foreground hover:text-foreground"
+                      }`}
+                    >
+                      <Film className="size-3.5" />
+                      Proyectos y plantillas
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setVideoSubMode("content-lab")}
+                      className={`flex h-8 items-center gap-1.5 rounded-md px-3 text-xs font-semibold transition-colors whitespace-nowrap ${
+                        videoSubMode === "content-lab"
+                          ? "bg-brand text-white shadow-sm"
+                          : "text-muted-foreground hover:text-foreground"
+                      }`}
+                    >
+                      <Clapperboard className="size-3.5" />
+                      Content Lab
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setVideoSubMode("video-tools")}
+                      className={`flex h-8 items-center gap-1.5 rounded-md px-3 text-xs font-semibold transition-colors whitespace-nowrap ${
+                        videoSubMode === "video-tools"
+                          ? "bg-brand text-white shadow-sm"
+                          : "text-muted-foreground hover:text-foreground"
+                      }`}
+                    >
+                      <Wand2 className="size-3.5" />
+                      Video Tools
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setVideoSubMode("audio-tools")}
+                      className={`flex h-8 items-center gap-1.5 rounded-md px-3 text-xs font-semibold transition-colors whitespace-nowrap ${
+                        videoSubMode === "audio-tools"
+                          ? "bg-brand text-white shadow-sm"
+                          : "text-muted-foreground hover:text-foreground"
+                      }`}
+                    >
+                      <AudioLines className="size-3.5" />
+                      Audio Tools
+                    </button>
+                  </div>
+                  <span className="px-2 text-[11px] text-muted-foreground">
+                    {videoSubMode === "video-tools"
+                      ? "YouTube · Audio · TikTok sin marca · Descargas · Transcripción"
+                      : videoSubMode === "audio-tools"
+                        ? "Voces IA · Voice Design · Aislar Voz · SFX · Agentes"
+                        : "Vertical 9:16 · Cuadrado 1:1 · Horizontal 16:9"}
+                  </span>
+                </div>
+              )}
+
+              {isVideoArea && videoSubMode === "content-lab" ? (
+                <VideoContentLab
+                  ecosystems={ecosystems}
+                  licensedAssets={licensedAssets}
+                  models={models}
+                  onCreateProject={onCreateProject}
+                  onSyncProjectsBatch={onSyncProjectsBatch}
+                  onRequestSaveTemplate={(proj) => setTemplateSourceProject(proj)}
+                  onNotify={onNotify}
+                />
+              ) : isVideoArea && videoSubMode === "video-tools" ? (
+                <VideoToolsTab
+                  initialRequest={videoToolsReq}
+                  onCreateProject={onCreateProject}
+                  onCreateFromImage={(src, name, w, h) => onCreateFromImage(src, name, w, h)}
+                  onOpenAssetsTab={() => onTabChange("banco")}
+                  onNotify={onNotify}
+                />
+              ) : isVideoArea && videoSubMode === "audio-tools" ? (
+                <AudioToolsTab
+                  onCreateProject={onCreateProject}
+                  onOpenAssetsTab={() => onTabChange("banco")}
+                  onNotify={onNotify}
+                />
+              ) : (
             <>
               <section className="space-y-4">
                 <div className="flex flex-wrap items-end justify-between gap-4">
@@ -968,14 +1371,65 @@ export function DashboardView({
                         : "Edita posts, carruseles por páginas y portadas optimizadas para tu blog en WebP, PNG o JPEG. Todo guardado localmente."}
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => importRef.current?.click()}
-                    className="flex h-9 items-center gap-2 rounded-lg border border-border bg-card px-3.5 text-xs font-medium text-foreground transition-colors hover:bg-elevated whitespace-nowrap"
-                  >
-                    <FileUp className="size-3.5" />
-                    Importar proyecto (.json)
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {!isVideoArea ? (
+                      <button
+                        type="button"
+                        onClick={() => onTabChange("image-lab")}
+                        className="flex h-9 items-center gap-2 rounded-lg bg-brand px-3.5 text-xs font-semibold text-white transition-colors hover:bg-brand-hover whitespace-nowrap"
+                      >
+                        <Sparkles className="size-3.5" />
+                        Abrir Image Lab
+                      </button>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => setVideoSubMode("content-lab")}
+                          className="flex h-9 items-center gap-2 rounded-lg bg-brand px-3.5 text-xs font-semibold text-white transition-colors hover:bg-brand-hover whitespace-nowrap"
+                        >
+                          <Clapperboard className="size-3.5" />
+                          Abrir Content Lab
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setVideoSubMode("video-tools")}
+                          className="flex h-9 items-center gap-2 rounded-lg border border-border bg-card px-3.5 text-xs font-semibold text-foreground transition-colors hover:border-brand/60 hover:bg-elevated whitespace-nowrap"
+                        >
+                          <Wand2 className="size-3.5 text-brand" />
+                          Video Tools
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setVideoSubMode("audio-tools")}
+                          className="flex h-9 items-center gap-2 rounded-lg border border-border bg-card px-3.5 text-xs font-semibold text-foreground transition-colors hover:border-brand/60 hover:bg-elevated whitespace-nowrap"
+                        >
+                          <AudioLines className="size-3.5 text-brand" />
+                          Audio Tools
+                        </button>
+                      </>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLinkUrl("");
+                        setLinkTitle("");
+                        setLinkModalOpen(true);
+                      }}
+                      className="flex h-9 items-center gap-2 rounded-lg border border-brand/40 bg-brand/10 px-3.5 text-xs font-semibold text-brand transition-colors hover:bg-brand/15 whitespace-nowrap"
+                    >
+                      <Link2 className="size-3.5" />
+                      Desde enlace (URL)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => importRef.current?.click()}
+                      className="flex h-9 items-center gap-2 rounded-lg border border-border bg-card px-3.5 text-xs font-medium text-foreground transition-colors hover:bg-elevated whitespace-nowrap"
+                    >
+                      <FileUp className="size-3.5" />
+                      Importar (.json)
+                    </button>
+                  </div>
                 </div>
 
                 <div
@@ -1139,11 +1593,31 @@ export function DashboardView({
                                 </>
                               )}
                             </div>
-                            <div className="mt-0.5 text-[11px] text-muted-foreground/80">
-                              {formatRelativeDate(project.updatedAt)}
+                            <div className="mt-0.5 flex items-center gap-2 text-[11px] text-muted-foreground/80">
+                              <span>{formatRelativeDate(project.updatedAt)}</span>
+                              {project.externalUrl && sanitizeExternalUrl(project.externalUrl) && (
+                                <a
+                                  href={sanitizeExternalUrl(project.externalUrl)!}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  onClick={(e) => e.stopPropagation()}
+                                  className="inline-flex items-center gap-1 rounded bg-selection/12 px-1.5 py-0.5 text-[10px] font-semibold text-selection hover:underline"
+                                >
+                                  <ExternalLink className="size-2.5" />
+                                  {project.externalLabel || "Enlace"}
+                                </a>
+                              )}
                             </div>
                           </button>
-                          <div className="flex items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100">
+                          <div className="flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100">
+                            <button
+                              type="button"
+                              onClick={() => setTemplateSourceProject(project)}
+                              title="Convertir en plantilla"
+                              className="flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-elevated hover:text-brand"
+                            >
+                              <BookmarkPlus className="size-3.5" />
+                            </button>
                             <button
                               type="button"
                               onClick={() => onDuplicateProject(project.id)}
@@ -1221,6 +1695,19 @@ export function DashboardView({
                 </div>
               </section>
             </>
+              )}
+            </>
+          )}
+
+          {activeTab === "model-studio" && (
+            <ModelStudioTab
+              models={models}
+              onSaveModel={onSaveModel}
+              onDeleteModel={onDeleteModel}
+              onUseInDesign={(src, name, w, h) => onCreateFromImage(src, name, w, h)}
+              onOpenRemoveBg={(src, name) => setRemoveBgTarget({ src, name })}
+              onNotify={onNotify}
+            />
           )}
 
           {activeTab === "mcp" && (
@@ -1357,6 +1844,162 @@ export function DashboardView({
           }}
           onNotify={onNotify}
         />
+      )}
+
+      {/* Convert project to reusable template */}
+      {templateSourceProject && (
+        <SaveAsTemplateModal
+          project={templateSourceProject}
+          onSave={(tpl) => {
+            onSaveUserTemplate(tpl);
+            onNotify(`Plantilla "${tpl.name}" guardada en Plantillas.`);
+          }}
+          onClose={() => setTemplateSourceProject(null)}
+        />
+      )}
+
+      {/* Create project from external image / reel / video URL */}
+      {linkModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-xs"
+          onClick={() => setLinkModalOpen(false)}
+        >
+          <form
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={async (e) => {
+              e.preventDefault();
+              const safe = sanitizeExternalUrl(linkUrl);
+              if (!safe) {
+                onNotify("Introduce una URL válida (https://...).");
+                return;
+              }
+              const info = detectMediaLinkInfo(safe);
+              if (!info) return;
+              setLinkBusy(true);
+              try {
+                const now = Date.now();
+                const isVid =
+                  isVideoArea ||
+                  ["video", "youtube", "vimeo", "instagram", "tiktok", "facebook", "twitter"].includes(info.kind);
+                const title = linkTitle.trim() || info.label || "Proyecto enlazado";
+                if (!isVid && info.kind === "image") {
+                  const dims = await probeRemoteImage(safe);
+                  onCreateFromImage(safe, title, dims.width, dims.height);
+                } else {
+                  const w = isVid ? (info.kind === "youtube" || info.kind === "vimeo" ? 1920 : 1080) : 1080;
+                  const h = isVid ? (info.kind === "youtube" || info.kind === "vimeo" ? 1080 : 1920) : 1080;
+                  const dur = info.kind === "video" ? (await probeRemoteVideo(safe)).duration : 8;
+                  const scene = makeBlankScene({ kind: "solid", color: "#121318" }, Math.max(4, Math.min(20, Math.round(dur))));
+                  if (info.kind === "image") {
+                    const dims = await probeRemoteImage(safe);
+                    const targetW = Math.round(Math.min(w * 0.85, h * 0.85 * dims.ratio));
+                    const targetH = Math.round(targetW / Math.max(0.1, dims.ratio));
+                    scene.elements.push(
+                      makeImage({
+                        src: safe,
+                        name: title,
+                        x: Math.round((w - targetW) / 2),
+                        y: Math.round((h - targetH) / 2),
+                        w: targetW,
+                        h: targetH,
+                        linkUrl: safe,
+                        linkLabel: info.platformName,
+                      })
+                    );
+                  } else {
+                    scene.elements.push(
+                      makeVideo({
+                        src: safe,
+                        name: title,
+                        mediaDuration: dur,
+                        x: 0,
+                        y: 0,
+                        w,
+                        h,
+                        linkUrl: safe,
+                        linkLabel: info.platformName,
+                      })
+                    );
+                  }
+                  onCreateProject({
+                    id: newId(),
+                    title,
+                    category: isVid ? "video" : "redes",
+                    width: w,
+                    height: h,
+                    createdAt: now,
+                    updatedAt: now,
+                    scenes: [scene],
+                    audioTracks: [],
+                    externalUrl: safe,
+                    externalLabel: info.platformName,
+                  });
+                }
+                setLinkModalOpen(false);
+                onNotify(`Proyecto creado desde ${info.platformName}.`);
+              } finally {
+                setLinkBusy(false);
+              }
+            }}
+            className="w-full max-w-md space-y-4 rounded-2xl border border-border-strong bg-card p-6 shadow-2xl"
+          >
+            <div className="space-y-1">
+              <h3 className="flex items-center gap-2 text-lg font-bold text-foreground">
+                <Link2 className="size-4 text-brand" />
+                Añadir desde enlace
+              </h3>
+              <p className="text-xs text-muted-foreground">
+                Pega una URL de imagen, video MP4/WebM, YouTube, Vimeo, Reel de Instagram, TikTok o Facebook.
+              </p>
+            </div>
+            <label className="block space-y-1">
+              <span className="text-xs font-medium text-muted-foreground">Enlace (URL)</span>
+              <input
+                type="url"
+                required
+                value={linkUrl}
+                onChange={(e) => setLinkUrl(e.target.value)}
+                placeholder="https://www.youtube.com/watch?v=... o https://instagram.com/reel/..."
+                className="h-9 w-full rounded-lg border border-border bg-elevated px-3 text-xs text-foreground outline-none focus:border-brand"
+              />
+            </label>
+            {(() => {
+              const info = linkUrl.trim() ? detectMediaLinkInfo(linkUrl) : null;
+              if (!info) return null;
+              return (
+                <div className="rounded-lg border border-brand/25 bg-brand/8 px-3 py-2 text-[11px] text-foreground">
+                  Plataforma detectada: <span className="font-semibold text-brand">{info.platformName}</span>
+                </div>
+              );
+            })()}
+            <label className="block space-y-1">
+              <span className="text-xs font-medium text-muted-foreground">Título del proyecto (opcional)</span>
+              <input
+                type="text"
+                value={linkTitle}
+                onChange={(e) => setLinkTitle(e.target.value)}
+                placeholder="Ej. Reel campaña lanzamiento"
+                className="h-9 w-full rounded-lg border border-border bg-elevated px-3 text-xs text-foreground outline-none focus:border-brand"
+              />
+            </label>
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setLinkModalOpen(false)}
+                className="h-9 rounded-lg border border-border px-4 text-xs font-medium text-foreground hover:bg-elevated"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                disabled={linkBusy || !linkUrl.trim()}
+                className="h-9 rounded-lg bg-brand px-4 text-xs font-semibold text-brand-foreground hover:bg-brand-hover disabled:opacity-50"
+              >
+                {linkBusy ? "Creando…" : "Crear en el editor"}
+              </button>
+            </div>
+          </form>
+        </div>
       )}
 
       {/* Fullscreen Presentation / Video Preview from Dashboard */}

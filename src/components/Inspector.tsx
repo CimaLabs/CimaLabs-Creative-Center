@@ -1,3 +1,4 @@
+import { useState } from "react";
 import {
   AlignCenter,
   AlignCenterHorizontal,
@@ -12,9 +13,11 @@ import {
   ArrowUp,
   Copy,
   Eraser,
+  ExternalLink,
   FlipHorizontal2,
   FlipVertical2,
   Italic,
+  Link2,
   Lock,
   Maximize,
   RotateCcw,
@@ -23,8 +26,10 @@ import {
   Volume2,
   VolumeX,
   Wand2,
+  X,
 } from "lucide-react";
 import { FillPicker, SolidColorPicker } from "./ColorPicker";
+import { detectMediaLinkInfo, sanitizeExternalUrl } from "@/src/lib/links";
 import { IMAGE_MASKS, getImageMaskPathD } from "@/src/lib/shapes";
 import {
   ANIMATION_OPTIONS,
@@ -223,6 +228,9 @@ export function Inspector({
   canvasHeight,
   selectedIds,
   brandKit,
+  projectExternalUrl,
+  projectExternalLabel,
+  onUpdateProjectLink,
   onUpdateElement,
   onUpdateScene,
   onAlign,
@@ -239,6 +247,9 @@ export function Inspector({
   canvasHeight: number;
   selectedIds: string[];
   brandKit: BrandKit;
+  projectExternalUrl?: string;
+  projectExternalLabel?: string;
+  onUpdateProjectLink?: (url: string, label: string) => void;
   onUpdateElement: (id: string, patch: Partial<CanvasElement>, groupKey?: string) => void;
   onUpdateScene: (patch: Partial<Scene>) => void;
   onAlign: (mode: "left" | "centerX" | "right" | "top" | "centerY" | "bottom") => void;
@@ -255,20 +266,67 @@ export function Inspector({
       ? scene.elements.find((el) => el.id === selectedIds[0]) || null
       : null;
 
+  const [sceneTab, setSceneTab] = useState<"scene" | "link">("scene");
+  const [elemTab, setElemTab] = useState<"basic" | "audio" | "speed" | "adjust" | "anim" | "link">("basic");
+
+  const availableElemTabs: { id: typeof elemTab; label: string }[] = selected
+    ? selected.type === "video"
+      ? [
+          { id: "basic", label: "Video" },
+          { id: "audio", label: "Audio" },
+          { id: "speed", label: "Veloc." },
+          { id: "adjust", label: "Ajuste" },
+          { id: "anim", label: "Anim." },
+          { id: "link", label: "Enlace" },
+        ]
+      : selected.type === "image"
+        ? [
+            { id: "basic", label: "Básico" },
+            { id: "adjust", label: "Ajuste" },
+            { id: "anim", label: "Anim." },
+            { id: "link", label: "Enlace" },
+          ]
+        : [
+            { id: "basic", label: selected.type === "text" ? "Texto" : "Forma" },
+            { id: "anim", label: "Anim." },
+            { id: "link", label: "Enlace" },
+          ]
+    : [];
+
+  const activeElemTab: typeof elemTab =
+    !isVideo || availableElemTabs.some((t) => t.id === elemTab) ? elemTab : "basic";
+
+  const showBasic = !isVideo || activeElemTab === "basic";
+  const showAudio = !isVideo || activeElemTab === "audio";
+  const showSpeed = !isVideo || activeElemTab === "speed";
+  const showAdjust = !isVideo || activeElemTab === "adjust";
+  const showAnim = !isVideo || activeElemTab === "anim";
+  const showLink = !isVideo || activeElemTab === "link";
+
   return (
-    <aside className="flex w-[276px] shrink-0 flex-col border-l border-border bg-panel">
-      <div className="flex h-11 shrink-0 items-center justify-between border-b border-border px-3.5">
-        <span className="text-xs font-semibold text-foreground">
-          {selectedIds.length > 1
-            ? `${selectedIds.length} capas seleccionadas`
-            : selected
-              ? selected.name
-              : isVideo
-                ? "Escena y lienzo"
-                : "Hoja y lienzo"}
-        </span>
+    <aside
+      className={`flex shrink-0 flex-col border-l border-border bg-panel ${
+        isVideo ? "w-[292px] xl:w-[310px]" : "w-[276px]"
+      }`}
+    >
+      <div className="flex h-10 shrink-0 items-center justify-between border-b border-border px-3.5">
+        <div className="min-w-0">
+          <span className="block truncate text-xs font-semibold text-foreground">
+            {isVideo
+              ? selectedIds.length > 1
+                ? `Detalles · ${selectedIds.length} capas`
+                : selected
+                  ? `Detalles · ${selected.name}`
+                  : "Detalles · Escena"
+              : selectedIds.length > 1
+                ? `${selectedIds.length} capas seleccionadas`
+                : selected
+                  ? selected.name
+                  : "Hoja y lienzo"}
+          </span>
+        </div>
         {selected && (
-          <div className="flex items-center gap-0.5">
+          <div className="flex items-center gap-0.5 shrink-0">
             <button
               type="button"
               onClick={() => onUpdateElement(selected.id, { locked: !selected.locked })}
@@ -297,66 +355,162 @@ export function Inspector({
         )}
       </div>
 
+      {/* CapCut Horizontal Inspector Tabs in Video Studio mode */}
+      {isVideo && selectedIds.length === 0 && (
+        <div className="flex shrink-0 items-center gap-1 border-b border-border bg-panel px-2.5 py-1.5">
+          {(
+            [
+              ["scene", "Escena"],
+              ["link", "Enlace y info"],
+            ] as const
+          ).map(([k, lbl]) => (
+            <button
+              key={k}
+              type="button"
+              onClick={() => setSceneTab(k)}
+              className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                sceneTab === k
+                  ? "bg-brand/15 text-brand"
+                  : "text-muted-foreground hover:bg-elevated hover:text-foreground"
+              }`}
+            >
+              {lbl}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {isVideo && selected && (
+        <div className="flex shrink-0 flex-wrap items-center gap-0.5 border-b border-border bg-panel px-2 py-1.5">
+          {availableElemTabs.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setElemTab(t.id)}
+              className={`rounded-md px-2 py-1 text-[10px] font-semibold transition-colors ${
+                activeElemTab === t.id
+                  ? "bg-brand/15 text-brand"
+                  : "text-muted-foreground hover:bg-elevated hover:text-foreground"
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+      )}
+
       <div className="flex-1 overflow-y-auto p-3.5 space-y-4">
         {/* No selection: Scene & Canvas settings */}
         {selectedIds.length === 0 && (
           <>
-            <div className="space-y-2">
-              <span className="block text-[11px] font-semibold text-muted-foreground">
-                {isVideo ? "Fondo de la escena" : "Fondo de la hoja"}
-              </span>
-              <FillPicker
-                value={scene.background}
-                onChange={(background: FillStyle) => onUpdateScene({ background })}
-                brandColors={brandKit.colors}
-              />
-            </div>
+            {(!isVideo || sceneTab === "scene") && (
+              <>
+                <div className="space-y-2">
+                  <span className="block text-[11px] font-semibold text-muted-foreground">
+                    {isVideo ? "Fondo de la escena" : "Fondo de la hoja"}
+                  </span>
+                  <FillPicker
+                    value={scene.background}
+                    onChange={(background: FillStyle) => onUpdateScene({ background })}
+                    brandColors={brandKit.colors}
+                  />
+                </div>
 
-            {isVideo && (
-              <div className="space-y-3 border-t border-border pt-3">
-                <span className="block text-[11px] font-semibold text-muted-foreground">
-                  Propiedades de escena (video)
-                </span>
-                <SliderRow
-                  label="Duración"
-                  value={scene.duration}
-                  min={1}
-                  max={30}
-                  step={0.5}
-                  display={`${scene.duration.toFixed(1)}s`}
-                  onChange={(duration) => onUpdateScene({ duration })}
-                />
-                <label className="block space-y-1">
-                  <span className="text-[11px] text-muted-foreground">Transición de entrada</span>
-                  <select
-                    value={scene.transition}
-                    onChange={(e) =>
-                      onUpdateScene({ transition: e.target.value as TransitionType })
-                    }
-                    className="h-8 w-full rounded-md border border-border bg-elevated px-2 text-xs text-foreground outline-none"
-                  >
-                    {TRANSITION_OPTIONS.map((t) => (
-                      <option key={t.id} value={t.id}>
-                        {t.label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </div>
+                {isVideo && (
+                  <div className="space-y-3 border-t border-border pt-3">
+                    <span className="block text-[11px] font-semibold text-muted-foreground">
+                      Propiedades de escena (video)
+                    </span>
+                    <SliderRow
+                      label="Duración"
+                      value={scene.duration}
+                      min={1}
+                      max={30}
+                      step={0.5}
+                      display={`${scene.duration.toFixed(1)}s`}
+                      onChange={(duration) => onUpdateScene({ duration })}
+                    />
+                    <label className="block space-y-1">
+                      <span className="text-[11px] text-muted-foreground">Transición de entrada</span>
+                      <select
+                        value={scene.transition}
+                        onChange={(e) =>
+                          onUpdateScene({ transition: e.target.value as TransitionType })
+                        }
+                        className="h-8 w-full rounded-md border border-border bg-elevated px-2 text-xs text-foreground outline-none"
+                      >
+                        {TRANSITION_OPTIONS.map((t) => (
+                          <option key={t.id} value={t.id}>
+                            {t.label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
+                )}
+              </>
             )}
 
-            <div className="border-t border-border pt-3 text-[11px] text-muted-foreground space-y-1">
-              <div className="flex justify-between">
-                <span>Resolución</span>
-                <span className="font-mono tabular-nums">
-                  {canvasWidth} × {canvasHeight} px
-                </span>
-              </div>
-              <div className="flex justify-between">
-                <span>{isVideo ? "Capas en escena" : "Capas en la hoja"}</span>
-                <span className="font-mono tabular-nums">{scene.elements.length}</span>
-              </div>
-            </div>
+            {(!isVideo || sceneTab === "link") && (
+              <>
+                {onUpdateProjectLink && (() => {
+                  const safeUrl = sanitizeExternalUrl(projectExternalUrl || "");
+                  const info = safeUrl ? detectMediaLinkInfo(safeUrl) : null;
+                  return (
+                    <div className={`space-y-2 ${!isVideo ? "border-t border-border pt-3" : ""}`}>
+                      <div className="flex items-center justify-between">
+                        <span className="flex items-center gap-1.5 text-[11px] font-semibold text-foreground">
+                          <Link2 className="size-3.5 text-brand" />
+                          {isVideo ? "Enlace del reel / video" : "Enlace del diseño"}
+                        </span>
+                        {safeUrl && (
+                          <a
+                            href={safeUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 text-[10px] font-medium text-brand hover:underline"
+                          >
+                            Abrir <ExternalLink className="size-2.5" />
+                          </a>
+                        )}
+                      </div>
+                      <input
+                        type="url"
+                        value={projectExternalUrl || ""}
+                        onChange={(e) => onUpdateProjectLink(e.target.value, projectExternalLabel || "")}
+                        placeholder="https://instagram.com/reel/... o YouTube"
+                        className="h-8 w-full rounded-md border border-border bg-elevated px-2.5 text-[11px] text-foreground placeholder:text-muted-foreground outline-none focus:border-brand"
+                      />
+                      <input
+                        type="text"
+                        value={projectExternalLabel || ""}
+                        onChange={(e) => onUpdateProjectLink(projectExternalUrl || "", e.target.value)}
+                        placeholder="Etiqueta opcional (ej. Reel publicado)"
+                        className="h-7 w-full rounded-md border border-border bg-elevated px-2.5 text-[11px] text-foreground placeholder:text-muted-foreground outline-none focus:border-brand"
+                      />
+                      {info && (
+                        <div className="text-[10px] text-muted-foreground">
+                          Detectado: <span className="font-semibold text-foreground">{info.platformName}</span>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
+
+                <div className="border-t border-border pt-3 text-[11px] text-muted-foreground space-y-1">
+                  <div className="flex justify-between">
+                    <span>Resolución</span>
+                    <span className="font-mono tabular-nums">
+                      {canvasWidth} × {canvasHeight} px
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>{isVideo ? "Capas en escena" : "Capas en la hoja"}</span>
+                    <span className="font-mono tabular-nums">{scene.elements.length}</span>
+                  </div>
+                </div>
+              </>
+            )}
           </>
         )}
 
@@ -412,6 +566,8 @@ export function Inspector({
         {/* Single element */}
         {selected && (
           <>
+            {showBasic && (
+              <>
             {/* Quick align & order */}
             <div className="grid grid-cols-6 gap-1">
               {(
@@ -768,8 +924,8 @@ export function Inspector({
               </div>
             )}
 
-            {/* IMAGE PROPERTIES */}
-            {selected.type === "image" && (
+            {/* IMAGE PROPERTIES (Design mode) */}
+            {!isVideo && selected.type === "image" && (
               <>
                 <div className="space-y-2.5 border-t border-border pt-3">
                   <div className="grid grid-cols-2 gap-1.5">
@@ -863,94 +1019,138 @@ export function Inspector({
               </>
             )}
 
-            {/* VIDEO PROPERTIES */}
-            {selected.type === "video" && (
-              <>
-                <div className="space-y-3 border-t border-border pt-3">
-                  <span className="block text-[11px] font-semibold text-foreground">
-                    Ajustes de clip de video
-                  </span>
-                  <SliderRow
-                    label="Inicio en el video (trim)"
-                    value={selected.mediaStart}
-                    min={0}
-                    max={Math.max(0.5, selected.mediaDuration - 0.5)}
-                    step={0.1}
-                    display={`${selected.mediaStart.toFixed(1)}s`}
-                    onChange={(mediaStart) =>
-                      onUpdateElement(selected.id, { mediaStart }, "vm")
+            {/* IMAGE BASIC PROPERTIES (Video mode) */}
+            {isVideo && selected.type === "image" && (
+              <div className="space-y-2.5 border-t border-border pt-3">
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onUpdateElement(selected.id, {
+                        fit: selected.fit === "cover" ? "contain" : "cover",
+                      })
                     }
-                  />
-                  <SliderRow
-                    label="Velocidad"
-                    value={selected.speed}
-                    min={0.5}
-                    max={2}
-                    step={0.1}
-                    display={`${selected.speed.toFixed(1)}x`}
-                    onChange={(speed) => onUpdateElement(selected.id, { speed }, "vs")}
-                  />
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => onUpdateElement(selected.id, { muted: !selected.muted })}
-                      className="flex size-8 items-center justify-center rounded-md border border-border bg-elevated text-foreground"
-                    >
-                      {selected.muted ? (
-                        <VolumeX className="size-3.5 text-danger" />
-                      ) : (
-                        <Volume2 className="size-3.5" />
-                      )}
-                    </button>
-                    <div className="flex-1">
-                      <SliderRow
-                        label="Volumen"
-                        value={Math.round(selected.volume * 100)}
-                        min={0}
-                        max={100}
-                        display={`${Math.round(selected.volume * 100)}%`}
-                        onChange={(v) =>
-                          onUpdateElement(selected.id, { volume: v / 100, muted: false }, "vv")
-                        }
-                      />
-                    </div>
-                  </div>
+                    className="h-8 rounded-md border border-border bg-elevated text-[11px] font-medium text-foreground hover:border-brand/60"
+                  >
+                    Ajuste: {selected.fit === "cover" ? "Rellenar" : "Contener"}
+                  </button>
                   <div className="flex gap-1">
                     <button
                       type="button"
-                      onClick={() =>
-                        onUpdateElement(selected.id, {
-                          fit: selected.fit === "cover" ? "contain" : "cover",
-                        })
-                      }
-                      className="h-8 flex-1 rounded-md border border-border bg-elevated text-[11px] font-medium text-foreground"
-                    >
-                      {selected.fit === "cover" ? "Rellenar" : "Contener"}
-                    </button>
-                    <button
-                      type="button"
                       onClick={() => onUpdateElement(selected.id, { flipX: !selected.flipX })}
-                      className="flex h-8 w-10 items-center justify-center rounded-md border border-border bg-elevated text-foreground"
+                      title="Voltear horizontal"
+                      className={`flex h-8 flex-1 items-center justify-center rounded-md border ${
+                        selected.flipX
+                          ? "border-brand bg-brand/15 text-brand"
+                          : "border-border bg-elevated text-foreground"
+                      }`}
                     >
                       <FlipHorizontal2 className="size-3.5" />
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => onUpdateElement(selected.id, { flipY: !selected.flipY })}
+                      title="Voltear vertical"
+                      className={`flex h-8 flex-1 items-center justify-center rounded-md border ${
+                        selected.flipY
+                          ? "border-brand bg-brand/15 text-brand"
+                          : "border-border bg-elevated text-foreground"
+                      }`}
+                    >
+                      <FlipVertical2 className="size-3.5" />
+                    </button>
                   </div>
+                </div>
+                <div className="space-y-1.5">
+                  <span className="block text-[11px] font-medium text-muted-foreground">
+                    Marco / Recorte de foto
+                  </span>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {IMAGE_MASKS.map((m) => {
+                      const active = (selected.mask || "none") === m.id;
+                      return (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() => onUpdateElement(selected.id, { mask: m.id })}
+                          className={`flex flex-col items-center justify-center gap-1 rounded-md border py-1.5 text-[10px] transition-colors ${
+                            active
+                              ? "border-brand bg-brand/12 text-foreground font-semibold"
+                              : "border-border bg-elevated text-muted-foreground hover:border-brand/50 hover:text-foreground"
+                          }`}
+                        >
+                          <svg width="20" height="20" viewBox="0 0 24 24" className="block">
+                            <path
+                              d={getImageMaskPathD(m.id, 24, 24, 3)}
+                              fill="currentColor"
+                              opacity={active ? 0.95 : 0.6}
+                            />
+                          </svg>
+                          <span>{m.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+                {(!selected.mask || selected.mask === "none") && (
                   <SliderRow
                     label="Redondeo"
                     value={selected.radius}
                     min={0}
-                    max={120}
+                    max={200}
                     display={`${selected.radius}px`}
-                    onChange={(radius) => onUpdateElement(selected.id, { radius }, "vr")}
+                    onChange={(radius) => onUpdateElement(selected.id, { radius }, "ir")}
                   />
-                </div>
+                )}
+              </div>
+            )}
 
-                <FilterControls
-                  isVideo
-                  filters={selected.filters}
-                  onChange={(filters) => onUpdateElement(selected.id, { filters }, "vf")}
+            {/* VIDEO BASIC PROPERTIES */}
+            {selected.type === "video" && (
+              <div className="space-y-3 border-t border-border pt-3">
+                <span className="block text-[11px] font-semibold text-foreground">
+                  Encuadre y recorte (trim)
+                </span>
+                <SliderRow
+                  label="Inicio en el video (trim)"
+                  value={selected.mediaStart}
+                  min={0}
+                  max={Math.max(0.5, selected.mediaDuration - 0.5)}
+                  step={0.1}
+                  display={`${selected.mediaStart.toFixed(1)}s`}
+                  onChange={(mediaStart) =>
+                    onUpdateElement(selected.id, { mediaStart }, "vm")
+                  }
                 />
-              </>
+                <div className="flex gap-1">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onUpdateElement(selected.id, {
+                        fit: selected.fit === "cover" ? "contain" : "cover",
+                      })
+                    }
+                    className="h-8 flex-1 rounded-md border border-border bg-elevated text-[11px] font-medium text-foreground"
+                  >
+                    {selected.fit === "cover" ? "Rellenar" : "Contener"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onUpdateElement(selected.id, { flipX: !selected.flipX })}
+                    className="flex h-8 w-10 items-center justify-center rounded-md border border-border bg-elevated text-foreground"
+                  >
+                    <FlipHorizontal2 className="size-3.5" />
+                  </button>
+                </div>
+                <SliderRow
+                  label="Redondeo"
+                  value={selected.radius}
+                  min={0}
+                  max={120}
+                  display={`${selected.radius}px`}
+                  onChange={(radius) => onUpdateElement(selected.id, { radius }, "vr")}
+                />
+              </div>
             )}
 
             {/* SHADOW */}
@@ -993,10 +1193,187 @@ export function Inspector({
                 </div>
               )}
             </div>
+            </>
+            )}
+
+            {/* AUDIO TAB (Video element) */}
+            {selected.type === "video" && showAudio && (
+              <div className={`space-y-3 ${!isVideo ? "border-t border-border pt-3" : ""}`}>
+                <span className="block text-[11px] font-semibold text-foreground">
+                  Audio del clip
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => onUpdateElement(selected.id, { muted: !selected.muted })}
+                    className="flex h-8 items-center gap-1.5 rounded-md border border-border bg-elevated px-2.5 text-[11px] font-medium text-foreground"
+                  >
+                    {selected.muted ? (
+                      <VolumeX className="size-3.5 text-danger" />
+                    ) : (
+                      <Volume2 className="size-3.5 text-brand" />
+                    )}
+                    {selected.muted ? "Silenciado" : "Activo"}
+                  </button>
+                </div>
+                <SliderRow
+                  label="Volumen"
+                  value={Math.round(selected.volume * 100)}
+                  min={0}
+                  max={100}
+                  display={`${Math.round(selected.volume * 100)}%`}
+                  onChange={(v) =>
+                    onUpdateElement(selected.id, { volume: v / 100, muted: false }, "vv")
+                  }
+                />
+              </div>
+            )}
+
+            {/* SPEED TAB (Video element) */}
+            {selected.type === "video" && showSpeed && (
+              <div className={`space-y-3 ${!isVideo ? "border-t border-border pt-3" : ""}`}>
+                <span className="block text-[11px] font-semibold text-foreground">
+                  Velocidad de reproducción
+                </span>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {[0.5, 0.75, 1, 1.25, 1.5, 2].map((sp) => (
+                    <button
+                      key={sp}
+                      type="button"
+                      onClick={() => onUpdateElement(selected.id, { speed: sp }, "vs")}
+                      className={`rounded-md border py-1.5 font-mono text-[11px] font-semibold ${
+                        Math.abs((selected.speed || 1) - sp) < 0.05
+                          ? "border-brand bg-brand/15 text-brand"
+                          : "border-border bg-elevated text-foreground"
+                      }`}
+                    >
+                      {sp}×
+                    </button>
+                  ))}
+                </div>
+                <SliderRow
+                  label="Velocidad fina"
+                  value={selected.speed}
+                  min={0.5}
+                  max={2}
+                  step={0.1}
+                  display={`${selected.speed.toFixed(1)}x`}
+                  onChange={(speed) => onUpdateElement(selected.id, { speed }, "vs")}
+                />
+              </div>
+            )}
+
+            {/* ADJUST / FILTERS TAB (Video or Video-mode Image) */}
+            {isVideo && selected.type === "image" && showAdjust && (
+              <FilterControls
+                filters={selected.filters}
+                onChange={(filters) => onUpdateElement(selected.id, { filters }, "if")}
+                onAutoEnhance={() => onAutoEnhance(selected.id)}
+                onOpenRemoveBg={() => onOpenRemoveBg(selected.id)}
+              />
+            )}
+            {selected.type === "video" && showAdjust && (
+              <FilterControls
+                isVideo
+                filters={selected.filters}
+                onChange={(filters) => onUpdateElement(selected.id, { filters }, "vf")}
+              />
+            )}
+
+            {/* LINK / URL (Images, Reels, Videos, Text, Shapes) */}
+            {showLink && (() => {
+              const safeLink = sanitizeExternalUrl(selected.linkUrl || "");
+              const linkInfo = safeLink ? detectMediaLinkInfo(safeLink) : null;
+              const isMedia = selected.type === "image" || selected.type === "video";
+              const currentSrc = isMedia && !selected.src.startsWith("indexeddb://") ? selected.src : "";
+              return (
+                <div className="space-y-2 border-t border-border pt-3">
+                  <div className="flex items-center justify-between">
+                    <span className="flex items-center gap-1.5 text-[11px] font-semibold text-foreground">
+                      <Link2 className="size-3.5 text-brand" />
+                      Enlace / URL
+                    </span>
+                    {safeLink && (
+                      <div className="flex items-center gap-1.5">
+                        <a
+                          href={safeLink}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-[10px] font-medium text-brand hover:underline"
+                        >
+                          Abrir <ExternalLink className="size-2.5" />
+                        </a>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onUpdateElement(selected.id, { linkUrl: "", linkLabel: "" }, "link")
+                          }
+                          title="Quitar enlace"
+                          className="text-muted-foreground hover:text-danger"
+                        >
+                          <X className="size-3" />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                  <input
+                    type="url"
+                    value={selected.linkUrl || ""}
+                    onChange={(e) =>
+                      onUpdateElement(selected.id, { linkUrl: e.target.value }, "link")
+                    }
+                    placeholder="https://... (web, reel, video o artículo)"
+                    className="h-8 w-full rounded-md border border-border bg-elevated px-2.5 text-[11px] text-foreground placeholder:text-muted-foreground outline-none focus:border-brand"
+                  />
+                  <input
+                    type="text"
+                    value={selected.linkLabel || ""}
+                    onChange={(e) =>
+                      onUpdateElement(selected.id, { linkLabel: e.target.value }, "link")
+                    }
+                    placeholder="Texto del enlace (ej. Ver Reel)"
+                    className="h-7 w-full rounded-md border border-border bg-elevated px-2.5 text-[11px] text-foreground placeholder:text-muted-foreground outline-none focus:border-brand"
+                  />
+                  {linkInfo && (
+                    <div className="text-[10px] text-muted-foreground">
+                      Destino: <span className="font-semibold text-foreground">{linkInfo.platformName}</span>
+                    </div>
+                  )}
+
+                  {isMedia && (
+                    <label className="block space-y-1 pt-1">
+                      <span className="text-[10px] font-medium text-muted-foreground">
+                        {selected.type === "video"
+                          ? "URL de origen del video / reel"
+                          : "URL de origen de la imagen"}
+                      </span>
+                      <input
+                        type="url"
+                        value={currentSrc}
+                        onChange={(e) => {
+                          const next = e.target.value.trim();
+                          if (next) {
+                            onUpdateElement(selected.id, { src: next }, "src");
+                          }
+                        }}
+                        placeholder={
+                          selected.src.startsWith("indexeddb://")
+                            ? "Archivo local (pega URL para reemplazar)"
+                            : "https://..."
+                        }
+                        className="h-7 w-full rounded-md border border-border bg-elevated px-2 text-[10px] font-mono text-foreground placeholder:text-muted-foreground outline-none focus:border-brand"
+                      />
+                    </label>
+                  )}
+                </div>
+              );
+            })()}
+
+            {/* SHADOW & END OF BASIC */}
 
             {/* ANIMATION & TIMING (video studio only) */}
-            {isVideo && (
-              <div className="space-y-2.5 border-t border-border pt-3 pb-4">
+            {isVideo && showAnim && (
+              <div className="space-y-2.5 pb-4">
                 <span className="block text-[11px] font-semibold text-foreground">
                   Animación y tiempo en escena
                 </span>

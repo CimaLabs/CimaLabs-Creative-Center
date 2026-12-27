@@ -3,11 +3,20 @@ import { ExportModal } from "./ExportModal";
 import { Inspector } from "./Inspector";
 import { PresentationModal } from "./PresentationModal";
 import { RemoveBgModal } from "./RemoveBgModal";
+import { SaveAsTemplateModal } from "./SaveAsTemplateModal";
 import { SidePanel, type SideTab } from "./SidePanel";
 import { Stage } from "./Stage";
-import { Timeline } from "./Timeline";
+import { Timeline, type TimelineLayoutState } from "./Timeline";
 import { TopBar } from "./TopBar";
+import { VideoPlayerMonitor } from "./VideoPlayerMonitor";
+import type { CompanionAction } from "./CoreChatBubble";
 import { computeAutoEnhance, loadHtmlImage } from "@/src/lib/imageTools";
+import {
+  detectMediaLinkInfo,
+  probeRemoteImage,
+  probeRemoteVideo,
+  sanitizeExternalUrl,
+} from "@/src/lib/links";
 import { createThumbnailDataUrl } from "@/src/lib/renderer";
 import { resolveMediaUrl, type StudioTheme } from "@/src/lib/storage";
 import { useHistory } from "@/src/lib/useHistory";
@@ -30,6 +39,7 @@ import {
   type ShapeKind,
   type StudioProject,
   type TextElement,
+  type UserTemplate,
 } from "@/src/lib/types";
 
 export function EditorView({
@@ -39,7 +49,11 @@ export function EditorView({
   onBrandKitChange,
   onToggleTheme,
   onSaveProject,
+  onSaveAsTemplate,
+  pendingCommand,
+  onCommandConsumed,
   onBack,
+  onOpenAssetsLibrary,
   onNotify,
 }: {
   initialProject: StudioProject;
@@ -48,7 +62,11 @@ export function EditorView({
   onBrandKitChange: (kit: BrandKit) => void;
   onToggleTheme: () => void;
   onSaveProject: (project: StudioProject) => void;
+  onSaveAsTemplate: (tpl: UserTemplate) => void;
+  pendingCommand?: { id: string; action: CompanionAction } | null;
+  onCommandConsumed?: () => void;
   onBack: () => void;
+  onOpenAssetsLibrary?: () => void;
   onNotify: (msg: string) => void;
 }) {
   const { value: project, commit, undo, redo, canUndo, canRedo } =
@@ -57,14 +75,39 @@ export function EditorView({
   const studioMode: "design" | "video" = project.category === "video" ? "video" : "design";
   const isVideoStudio = studioMode === "video";
 
-  const [sideTab, setSideTab] = useState<SideTab>(isVideoStudio ? "video-fx" : "templates");
+  const [sideTab, setSideTab] = useState<SideTab>(isVideoStudio ? "media" : "templates");
   const [activeSceneIndex, setActiveSceneIndex] = useState(0);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [zoom, setZoom] = useState(0.5);
   const [showGrid, setShowGrid] = useState(false);
   const [showSafeZone, setShowSafeZone] = useState(false);
   const [timelineCollapsed, setTimelineCollapsed] = useState(false);
+  const [timelineLayout, setTimelineLayout] = useState<TimelineLayoutState>(() => {
+    const defaults: TimelineLayoutState = {
+      dock: "bottom",
+      height: 268,
+      sideWidth: 380,
+      floatX: 110,
+      floatY: 360,
+      floatW: 780,
+    };
+    try {
+      const raw = localStorage.getItem("spark_studio_timeline_layout_v1");
+      if (!raw) return defaults;
+      return { ...defaults, ...JSON.parse(raw) };
+    } catch {
+      return defaults;
+    }
+  });
   const [workspaceFullscreen, setWorkspaceFullscreen] = useState(false);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("spark_studio_timeline_layout_v1", JSON.stringify(timelineLayout));
+    } catch {
+      // Ignore quota errors
+    }
+  }, [timelineLayout]);
 
   // Video playback clock
   const [isPlaying, setIsPlaying] = useState(false);
@@ -73,6 +116,7 @@ export function EditorView({
 
   // Modals & clipboard
   const [exportOpen, setExportOpen] = useState(false);
+  const [saveTemplateOpen, setSaveTemplateOpen] = useState(false);
   const [removeBgId, setRemoveBgId] = useState<string | null>(null);
   const [standaloneRemoveBg, setStandaloneRemoveBg] = useState<{ src: string; name: string } | null>(null);
   const [presentationMode, setPresentationMode] = useState<"present" | "autoplay" | null>(null);
@@ -102,7 +146,14 @@ export function EditorView({
   useEffect(() => {
     const t = setTimeout(fitZoom, 60);
     return () => clearTimeout(t);
-  }, [fitZoom, timelineCollapsed, workspaceFullscreen]);
+  }, [
+    fitZoom,
+    timelineCollapsed,
+    timelineLayout.dock,
+    timelineLayout.height,
+    timelineLayout.sideWidth,
+    workspaceFullscreen,
+  ]);
 
   // Debounced autosave to localStorage + thumbnail update
   const saveTimerRef = useRef<number | null>(null);
@@ -117,7 +168,7 @@ export function EditorView({
   }, [project, onSaveProject]);
 
   // Generate thumbnail gently when leaving editor
-  const handleBack = async () => {
+  const persistWithThumb = async () => {
     setIsPlaying(false);
     try {
       const thumb = await createThumbnailDataUrl(
@@ -129,7 +180,16 @@ export function EditorView({
     } catch {
       onSaveProject({ ...project, updatedAt: Date.now() });
     }
+  };
+
+  const handleBack = async () => {
+    await persistWithThumb();
     onBack();
+  };
+
+  const handleOpenAssetsLibrary = async () => {
+    await persistWithThumb();
+    onOpenAssetsLibrary?.();
   };
 
   // Master playback loop (requestAnimationFrame)
@@ -495,6 +555,80 @@ export function EditorView({
     onNotify(`Pista de audio añadida: ${name}`);
   };
 
+  // Execute natural-language commands sent by Lumi while the editor is open
+  const lastCmdIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!pendingCommand || pendingCommand.id === lastCmdIdRef.current) return;
+    lastCmdIdRef.current = pendingCommand.id;
+    const { action } = pendingCommand;
+
+    if (action.type === "add_text" && action.text) {
+      addText({
+        text: action.text,
+        fontSize: typeof action.fontSize === "number" ? Math.max(18, Math.min(180, action.fontSize)) : 64,
+        color: action.color || "#FFFFFF",
+        bgEnabled: Boolean(action.bgEnabled),
+        bgColor: action.bgColor || "#121318",
+        fontFamily: brandKit.headingFont,
+        fontWeight: 800,
+        align: "center",
+      });
+      onNotify("Lumi añadió texto al lienzo.");
+    } else if (action.type === "add_shape" && action.shapeKind) {
+      const allowed: ShapeKind[] = [
+        "rect", "ellipse", "star", "starburst", "sparkle", "heart",
+        "badge", "arrow", "ribbon", "speech", "line",
+      ];
+      const kind = allowed.includes(action.shapeKind as ShapeKind)
+        ? (action.shapeKind as ShapeKind)
+        : "badge";
+      const size = Math.round(Math.min(project.width, project.height) * 0.24);
+      const el = makeShape(kind, {
+        w: kind === "line" ? Math.round(project.width * 0.5) : size,
+        h: kind === "line" ? 12 : kind === "badge" || kind === "ribbon" ? Math.round(size * 0.36) : size,
+        x: Math.round((project.width - (kind === "line" ? project.width * 0.5 : size)) / 2),
+        y: Math.round((project.height - (kind === "line" ? 12 : size)) / 2),
+        fill: { kind: "solid", color: action.color || brandKit.colors[0] || "#E8452C" },
+      });
+      mutateActiveScene((s) => ({ ...s, elements: [...s.elements, el] }));
+      setSelectedIds([el.id]);
+      onNotify("Lumi añadió una forma al lienzo.");
+    } else if (action.type === "add_link_media" && action.url) {
+      const safe = sanitizeExternalUrl(action.url);
+      if (safe) {
+        const info = detectMediaLinkInfo(safe);
+        const label = action.label || info?.label || "Recurso enlazado";
+        const asVideo =
+          action.asKind === "video" ||
+          (info && ["video", "youtube", "vimeo", "instagram", "tiktok", "facebook", "twitter"].includes(info.kind));
+        if (asVideo) {
+          if (info?.kind === "video") {
+            void probeRemoteVideo(safe).then((dims) => addVideo(safe, label, dims.width, dims.height, dims.duration));
+          } else {
+            addVideo(safe, label, project.width, project.height, 8);
+          }
+          onNotify("Lumi añadió el video / reel enlazado.");
+        } else {
+          void probeRemoteImage(safe).then((dims) => addImage(safe, label, dims.ratio));
+          onNotify("Lumi añadió la imagen desde el enlace.");
+        }
+      }
+    } else if (action.type === "apply_video_fx") {
+      const patch: Partial<Scene> = {};
+      if (action.transition) patch.transition = action.transition as Scene["transition"];
+      if (action.effect) patch.effect = action.effect as Scene["effect"];
+      if (action.overlay) patch.overlay = action.overlay as Scene["overlay"];
+      if (action.colorFilter) patch.colorFilter = action.colorFilter;
+      if (Object.keys(patch).length > 0) {
+        mutateActiveScene((s) => ({ ...s, ...patch }));
+        onNotify("Lumi aplicó efectos a la escena.");
+      }
+    }
+
+    onCommandConsumed?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingCommand]);
+
   const handleAlign = (mode: "left" | "centerX" | "right" | "top" | "centerY" | "bottom") => {
     handleUpdateElements((els) =>
       els.map((el) => {
@@ -711,6 +845,88 @@ export function EditorView({
     ? sceneInfo.localTime
     : Math.max(0, Math.min(activeScene.duration, playhead - sceneStart));
 
+  const renderTimeline = () => (
+    <Timeline
+      project={project}
+      activeSceneIndex={isPlaying ? sceneInfo.index : safeSceneIdx}
+      playhead={playhead}
+      isPlaying={isPlaying}
+      selectedIds={selectedIds}
+      collapsed={timelineCollapsed}
+      layout={timelineLayout}
+      canUndo={canUndo}
+      canRedo={canRedo}
+      onUndo={undo}
+      onRedo={redo}
+      onDeleteSelected={selectedIds.length > 0 ? handleDelete : undefined}
+      onLayoutChange={setTimelineLayout}
+      onToggleCollapse={() => setTimelineCollapsed((c) => !c)}
+      onPlayToggle={() => {
+        if (!isPlaying && playhead >= totalDur - 0.1) setPlayhead(0);
+        setIsPlaying((p) => !p);
+      }}
+      onSeek={(t) => {
+        setPlayhead(t);
+        const info = getSceneAtTime(project, t);
+        setActiveSceneIndex(info.index);
+      }}
+      onSelectScene={(idx) => selectPage(idx, true)}
+      onAddScene={() => addPage()}
+      onDuplicateScene={duplicatePage}
+      onDeleteScene={deletePage}
+      onSplitScene={handleSplitScene}
+      onUpdateSceneDuration={(idx, duration, groupKey) =>
+        commit(
+          (prev) => ({
+            ...prev,
+            scenes: prev.scenes.map((s, i) => (i === idx ? { ...s, duration } : s)),
+          }),
+          groupKey
+        )
+      }
+      onSelectElement={(id) => setSelectedIds([id])}
+      onUpdateElementTiming={(sceneIdx, elId, startTime, endTime, groupKey) =>
+        commit(
+          (prev) => ({
+            ...prev,
+            scenes: prev.scenes.map((s, i) =>
+              i === sceneIdx
+                ? {
+                    ...s,
+                    elements: s.elements.map((el) =>
+                      el.id === elId ? { ...el, startTime, endTime } : el
+                    ),
+                  }
+                : s
+            ),
+          }),
+          groupKey
+        )
+      }
+      onAddAudioTrack={addAudio}
+      onUpdateAudioTrack={(id, patch) =>
+        commit((prev) => ({
+          ...prev,
+          audioTracks: prev.audioTracks.map((t) => (t.id === id ? { ...t, ...patch } : t)),
+        }))
+      }
+      onDeleteAudioTrack={(id) =>
+        commit((prev) => ({
+          ...prev,
+          audioTracks: prev.audioTracks.filter((t) => t.id !== id),
+        }))
+      }
+      onOpenAssets={() => {
+        if (workspaceFullscreen) setWorkspaceFullscreen(false);
+        setSideTab("media");
+      }}
+      onPlayFullscreen={() => {
+        setIsPlaying(false);
+        setPresentationMode("autoplay");
+      }}
+    />
+  );
+
   return (
     <div className="flex h-full flex-col overflow-hidden bg-background text-foreground">
       <TopBar
@@ -755,12 +971,24 @@ export function EditorView({
           setIsPlaying(false);
           setPresentationMode("autoplay");
         }}
+        onOpenAssets={() => {
+          if (workspaceFullscreen) setWorkspaceFullscreen(false);
+          setSideTab("media");
+        }}
+        onOpenSaveTemplate={() => {
+          setIsPlaying(false);
+          setSaveTemplateOpen(true);
+        }}
         onOpenExport={() => {
           setIsPlaying(false);
           setExportOpen(true);
         }}
       />
 
+      {/* Full-width top dock option (CapCut full-width top timeline) */}
+      {isVideoStudio && !workspaceFullscreen && timelineLayout.dock === "top" && renderTimeline()}
+
+      {/* Upper 3-Column Studio Area: Left Bin + Center Player/Stage + Right Detalles */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
         {!workspaceFullscreen && (
         <SidePanel
@@ -854,59 +1082,139 @@ export function EditorView({
             setPlayhead(start);
             setIsPlaying(true);
           }}
+          onOpenAssetsLibrary={onOpenAssetsLibrary ? handleOpenAssetsLibrary : undefined}
           onNotify={onNotify}
         />
         )}
 
-        <div ref={stageBoxRef} className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
-          <Stage
-            scenes={project.scenes}
-            activeSceneIndex={isPlaying ? sceneInfo.index : safeSceneIdx}
-            prevScene={isPlaying ? sceneInfo.prevScene : null}
+        {isVideoStudio && !workspaceFullscreen && timelineLayout.dock === "left" && renderTimeline()}
+
+        {/* Center Stage / CapCut Player Monitor */}
+        {isVideoStudio && !workspaceFullscreen ? (
+          <VideoPlayerMonitor
+            stageBoxRef={stageBoxRef}
+            sceneIndex={isPlaying ? sceneInfo.index : safeSceneIdx}
+            scenesCount={project.scenes.length}
+            sceneName={activeScene.name}
             width={project.width}
             height={project.height}
             zoom={zoom}
-            selectedIds={selectedIds}
-            localTime={currentLocalTime}
+            playhead={playhead}
+            totalDuration={totalDur}
             isPlaying={isPlaying}
             showGrid={showGrid}
-            showSafeZone={isVideoStudio && showSafeZone}
-            singlePageMode={isVideoStudio}
-            scrollToSceneId={scrollToSceneId}
-            onScrolledToScene={() => setScrollToSceneId(null)}
-            onSelectScene={(idx) => {
-              if (idx !== activeSceneIndex) {
-                setActiveSceneIndex(idx);
-                setSelectedIds([]);
-                setPlayhead(getSceneStart(idx));
-              }
+            showSafeZone={showSafeZone}
+            onPlayToggle={() => {
+              if (!isPlaying && playhead >= totalDur - 0.1) setPlayhead(0);
+              setIsPlaying((p) => !p);
             }}
-            onSelect={setSelectedIds}
-            onUpdateElements={handleUpdateSceneElements}
-            onCommitText={handleCommitSceneText}
-            onRenamePage={handleRenameScene}
-            onDuplicatePage={duplicatePage}
-            onAddPage={addPage}
-            onDeletePage={deletePage}
-            onMovePage={(idx, dir) =>
-              reorderPage(idx, dir === "prev" ? idx - 1 : idx + 1)
-            }
-          />
-          {workspaceFullscreen && (
-            <button
-              type="button"
-              onClick={() => {
-                setWorkspaceFullscreen(false);
-                if (document.fullscreenElement) {
-                  document.exitFullscreen?.().catch(() => {});
+            onSeek={(t) => {
+              setPlayhead(t);
+              const info = getSceneAtTime(project, t);
+              setActiveSceneIndex(info.index);
+            }}
+            onPrevScene={() => selectPage(Math.max(0, safeSceneIdx - 1), true)}
+            onNextScene={() => selectPage(Math.min(project.scenes.length - 1, safeSceneIdx + 1), true)}
+            onResize={(w, h) => {
+              commit((p) => resizeProjectSmart(p, w, h));
+              onNotify(`Formato actualizado a ${w} × ${h} px.`);
+            }}
+            onZoomChange={setZoom}
+            onFitZoom={fitZoom}
+            onToggleGrid={() => setShowGrid((g) => !g)}
+            onToggleSafeZone={() => setShowSafeZone((v) => !v)}
+            onPlayFullscreen={() => {
+              setIsPlaying(false);
+              setPresentationMode("autoplay");
+            }}
+          >
+            <Stage
+              scenes={project.scenes}
+              activeSceneIndex={isPlaying ? sceneInfo.index : safeSceneIdx}
+              prevScene={isPlaying ? sceneInfo.prevScene : null}
+              width={project.width}
+              height={project.height}
+              zoom={zoom}
+              selectedIds={selectedIds}
+              localTime={currentLocalTime}
+              isPlaying={isPlaying}
+              showGrid={showGrid}
+              showSafeZone={showSafeZone}
+              singlePageMode
+              scrollToSceneId={scrollToSceneId}
+              onScrolledToScene={() => setScrollToSceneId(null)}
+              onSelectScene={(idx) => {
+                if (idx !== activeSceneIndex) {
+                  setActiveSceneIndex(idx);
+                  setSelectedIds([]);
+                  setPlayhead(getSceneStart(idx));
                 }
               }}
-              className="fixed bottom-5 left-1/2 z-40 -translate-x-1/2 rounded-full border border-border-strong bg-card/95 px-4 py-2 text-xs font-semibold text-foreground shadow-xl backdrop-blur-sm transition-colors hover:border-brand hover:text-brand"
-            >
-              Salir de pantalla completa (Esc)
-            </button>
-          )}
-        </div>
+              onSelect={setSelectedIds}
+              onUpdateElements={handleUpdateSceneElements}
+              onCommitText={handleCommitSceneText}
+              onRenamePage={handleRenameScene}
+              onDuplicatePage={duplicatePage}
+              onAddPage={addPage}
+              onDeletePage={deletePage}
+              onMovePage={(idx, dir) =>
+                reorderPage(idx, dir === "prev" ? idx - 1 : idx + 1)
+              }
+            />
+          </VideoPlayerMonitor>
+        ) : (
+          <div ref={stageBoxRef} className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+            <Stage
+              scenes={project.scenes}
+              activeSceneIndex={isPlaying ? sceneInfo.index : safeSceneIdx}
+              prevScene={isPlaying ? sceneInfo.prevScene : null}
+              width={project.width}
+              height={project.height}
+              zoom={zoom}
+              selectedIds={selectedIds}
+              localTime={currentLocalTime}
+              isPlaying={isPlaying}
+              showGrid={showGrid}
+              showSafeZone={isVideoStudio && showSafeZone}
+              singlePageMode={isVideoStudio}
+              scrollToSceneId={scrollToSceneId}
+              onScrolledToScene={() => setScrollToSceneId(null)}
+              onSelectScene={(idx) => {
+                if (idx !== activeSceneIndex) {
+                  setActiveSceneIndex(idx);
+                  setSelectedIds([]);
+                  setPlayhead(getSceneStart(idx));
+                }
+              }}
+              onSelect={setSelectedIds}
+              onUpdateElements={handleUpdateSceneElements}
+              onCommitText={handleCommitSceneText}
+              onRenamePage={handleRenameScene}
+              onDuplicatePage={duplicatePage}
+              onAddPage={addPage}
+              onDeletePage={deletePage}
+              onMovePage={(idx, dir) =>
+                reorderPage(idx, dir === "prev" ? idx - 1 : idx + 1)
+              }
+            />
+            {workspaceFullscreen && (
+              <button
+                type="button"
+                onClick={() => {
+                  setWorkspaceFullscreen(false);
+                  if (document.fullscreenElement) {
+                    document.exitFullscreen?.().catch(() => {});
+                  }
+                }}
+                className="fixed bottom-5 left-1/2 z-40 -translate-x-1/2 rounded-full border border-border-strong bg-card/95 px-4 py-2 text-xs font-semibold text-foreground shadow-xl backdrop-blur-sm transition-colors hover:border-brand hover:text-brand"
+              >
+                Salir de pantalla completa (Esc)
+              </button>
+            )}
+          </div>
+        )}
+
+        {isVideoStudio && !workspaceFullscreen && timelineLayout.dock === "right" && renderTimeline()}
 
         {!workspaceFullscreen && (
         <Inspector
@@ -916,6 +1224,19 @@ export function EditorView({
           canvasHeight={project.height}
           selectedIds={selectedIds}
           brandKit={brandKit}
+          projectExternalUrl={project.externalUrl}
+          projectExternalLabel={project.externalLabel}
+          onUpdateProjectLink={(externalUrl, externalLabel) =>
+            commit(
+              (prev) => ({
+                ...prev,
+                externalUrl,
+                externalLabel,
+                updatedAt: Date.now(),
+              }),
+              "proj-link"
+            )
+          }
           onUpdateElement={handleUpdateElement}
           onUpdateScene={(patch) => mutateActiveScene((s) => ({ ...s, ...patch }))}
           onAlign={handleAlign}
@@ -939,76 +1260,10 @@ export function EditorView({
         )}
       </div>
 
-      {isVideoStudio && !workspaceFullscreen && (
-        <Timeline
-          project={project}
-          activeSceneIndex={isPlaying ? sceneInfo.index : safeSceneIdx}
-          playhead={playhead}
-          isPlaying={isPlaying}
-          selectedIds={selectedIds}
-          collapsed={timelineCollapsed}
-          onToggleCollapse={() => setTimelineCollapsed((c) => !c)}
-          onPlayToggle={() => {
-            if (!isPlaying && playhead >= totalDur - 0.1) setPlayhead(0);
-            setIsPlaying((p) => !p);
-          }}
-          onSeek={(t) => {
-            setPlayhead(t);
-            const info = getSceneAtTime(project, t);
-            setActiveSceneIndex(info.index);
-          }}
-          onSelectScene={(idx) => selectPage(idx, true)}
-          onAddScene={() => addPage()}
-          onDuplicateScene={duplicatePage}
-          onDeleteScene={deletePage}
-          onSplitScene={handleSplitScene}
-          onUpdateSceneDuration={(idx, duration, groupKey) =>
-            commit(
-              (prev) => ({
-                ...prev,
-                scenes: prev.scenes.map((s, i) => (i === idx ? { ...s, duration } : s)),
-              }),
-              groupKey
-            )
-          }
-          onSelectElement={(id) => setSelectedIds([id])}
-          onUpdateElementTiming={(sceneIdx, elId, startTime, endTime, groupKey) =>
-            commit(
-              (prev) => ({
-                ...prev,
-                scenes: prev.scenes.map((s, i) =>
-                  i === sceneIdx
-                    ? {
-                        ...s,
-                        elements: s.elements.map((el) =>
-                          el.id === elId ? { ...el, startTime, endTime } : el
-                        ),
-                      }
-                    : s
-                ),
-              }),
-              groupKey
-            )
-          }
-          onAddAudioTrack={addAudio}
-          onUpdateAudioTrack={(id, patch) =>
-            commit((prev) => ({
-              ...prev,
-              audioTracks: prev.audioTracks.map((t) => (t.id === id ? { ...t, ...patch } : t)),
-            }))
-          }
-          onDeleteAudioTrack={(id) =>
-            commit((prev) => ({
-              ...prev,
-              audioTracks: prev.audioTracks.filter((t) => t.id !== id),
-            }))
-          }
-          onPlayFullscreen={() => {
-            setIsPlaying(false);
-            setPresentationMode("autoplay");
-          }}
-        />
-      )}
+      {/* CapCut Full-Width Bottom Timeline (default dock) */}
+      {isVideoStudio && !workspaceFullscreen && timelineLayout.dock === "bottom" && renderTimeline()}
+
+      {isVideoStudio && !workspaceFullscreen && timelineLayout.dock === "floating" && renderTimeline()}
 
       {removeBgEl && removeBgEl.type === "image" && (
         <RemoveBgModal
@@ -1055,6 +1310,17 @@ export function EditorView({
           activeSceneIndex={safeSceneIdx}
           onClose={() => setExportOpen(false)}
           onNotify={onNotify}
+        />
+      )}
+
+      {saveTemplateOpen && (
+        <SaveAsTemplateModal
+          project={project}
+          onSave={(tpl) => {
+            onSaveAsTemplate(tpl);
+            onNotify(`Plantilla "${tpl.name}" guardada en tu galería.`);
+          }}
+          onClose={() => setSaveTemplateOpen(false)}
         />
       )}
 

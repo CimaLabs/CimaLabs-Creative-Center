@@ -8,6 +8,34 @@ import {
   type StudioProject,
   type TemplateTag,
 } from "./types";
+import { ECOM_STOCK_PHOTOS, ECOM_TEMPLATES } from "./ecommerceTemplates";
+
+export const ECOM_SUB_TAGS: TemplateTag[] = [
+  "producto-pagina",
+  "producto-post",
+  "producto-historia",
+  "producto-web",
+  "producto-review",
+];
+
+export function isEcommerceTag(tag?: TemplateTag): boolean {
+  return Boolean(tag && (tag === "ecommerce" || ECOM_SUB_TAGS.includes(tag)));
+}
+
+export const TEMPLATE_TAG_LABELS: Record<string, string> = {
+  noticias: "Noticias",
+  curiosidades: "Curiosidades",
+  trivias: "Trivias",
+  blog: "Blog y Web",
+  redes: "Redes",
+  video: "Video",
+  ecommerce: "E-commerce",
+  "producto-pagina": "Página producto",
+  "producto-post": "Post producto",
+  "producto-historia": "Historia / Reel",
+  "producto-web": "Web producto",
+  "producto-review": "Review / Reseña",
+};
 
 export const STOCK_PHOTOS = [
   {
@@ -82,6 +110,7 @@ export const STOCK_PHOTOS = [
     ratio: 9 / 16,
     group: "noticias",
   },
+  ...ECOM_STOCK_PHOTOS,
 ] as const;
 
 export type StudioTemplate = {
@@ -2692,6 +2721,7 @@ export const TEMPLATES: StudioTemplate[] = [
         },
       ]),
   },
+  ...ECOM_TEMPLATES,
 ];
 
 export function createStarterProjects(): StudioProject[] {

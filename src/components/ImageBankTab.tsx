@@ -1,18 +1,23 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  AudioLines,
   Database,
   Download,
   Eraser,
+  FileAudio,
+  Film,
   Focus,
   Image as ImageIcon,
+  Play,
   Plus,
   Scissors,
   ShieldCheck,
   Trash2,
   Upload,
+  Wand2,
   X,
 } from "lucide-react";
-import { ResolvedImage } from "./MediaTag";
+import { ResolvedImage, useResolvedMedia } from "./MediaTag";
 import {
   deleteMediaAsset,
   listMediaAssets,
@@ -27,6 +32,33 @@ import { newId, type LicensedAsset, type MediaAsset } from "@/src/lib/types";
 
 type BankSubTab = "bucket" | "banco" | "licenciadas";
 
+function BucketMediaPreview({ asset }: { asset: MediaAsset }) {
+  const src = `indexeddb://${asset.id}`;
+  const url = useResolvedMedia(src);
+
+  if (asset.kind === "image") {
+    return <ResolvedImage src={src} alt={asset.name} className="h-full w-full object-contain" />;
+  }
+  if (asset.kind === "video") {
+    return url ? (
+      <video src={url} controls preload="metadata" className="h-full w-full bg-black object-contain" />
+    ) : (
+      <div className="flex h-full items-center justify-center text-xs text-muted-foreground">
+        <Film className="mr-1.5 size-4" /> Cargando video…
+      </div>
+    );
+  }
+  return (
+    <div className="flex h-full w-full flex-col items-center justify-center gap-2 bg-elevated px-3">
+      <div className="flex items-center gap-1.5 text-xs font-semibold text-brand">
+        <FileAudio className="size-4" />
+        Audio {asset.duration ? `· ${asset.duration.toFixed(1)}s` : ""}
+      </div>
+      {url && <audio src={url} controls className="h-8 w-full max-w-[240px]" />}
+    </div>
+  );
+}
+
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
@@ -38,6 +70,8 @@ export function ImageBankTab({
   onSaveLicensed,
   onDeleteLicensed,
   onUseInDesign,
+  onUseMediaInVideo,
+  onOpenInVideoTools,
   onOpenRemoveBg,
   onOpenMagicTool,
   onNotify,
@@ -46,6 +80,8 @@ export function ImageBankTab({
   onSaveLicensed: (asset: LicensedAsset) => void;
   onDeleteLicensed: (id: string) => void;
   onUseInDesign: (src: string, name: string, w?: number, h?: number) => void;
+  onUseMediaInVideo?: (asset: MediaAsset) => void;
+  onOpenInVideoTools?: (assetId: string, tool: "extract-audio" | "tiktok" | "transcribe") => void;
   onOpenRemoveBg: (src: string, name: string) => void;
   onOpenMagicTool: (mode: "erase" | "isolate", src: string, name: string) => void;
   onNotify: (msg: string) => void;
@@ -53,7 +89,7 @@ export function ImageBankTab({
   const [subTab, setSubTab] = useState<BankSubTab>("bucket");
   const [bucketItems, setBucketItems] = useState<MediaAsset[]>([]);
   const [bucketFilter, setBucketFilter] = useState<"todos" | "image" | "video" | "audio">("todos");
-  const [bancoGroup, setBancoGroup] = useState<"todos" | "noticias" | "editorial">("todos");
+  const [bancoGroup, setBancoGroup] = useState<"todos" | "ecommerce" | "noticias" | "editorial">("todos");
   const [uploading, setUploading] = useState(false);
 
   const [licenseModalOpen, setLicenseModalOpen] = useState(false);
@@ -192,10 +228,10 @@ export function ImageBankTab({
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div className="space-y-1">
           <h1 className="text-2xl font-bold tracking-tight text-foreground md:text-3xl">
-            Banco de imágenes
+            Biblioteca de Assets
           </h1>
           <p className="text-sm text-muted-foreground">
-            Organiza todos tus recursos en tres espacios: tu Bucket local, el Banco editorial integrado y tu registro de imágenes Licenciadas.
+            Todos tus videos, audios extraídos, descargas e imágenes en un solo lugar: tus Assets locales, el Banco editorial y tus Licenciadas.
           </p>
         </div>
 
@@ -210,7 +246,7 @@ export function ImageBankTab({
             }`}
           >
             <Database className="size-3.5" />
-            Bucket
+            Mis Assets
             <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
               {bucketItems.length}
             </span>
@@ -327,22 +363,7 @@ export function ImageBankTab({
                     className="flex flex-col overflow-hidden rounded-xl border border-border bg-card"
                   >
                     <div className="checkerboard flex h-40 w-full items-center justify-center overflow-hidden">
-                      {asset.kind === "image" ? (
-                        <ResolvedImage
-                          src={src}
-                          alt={asset.name}
-                          className="h-full w-full object-contain"
-                        />
-                      ) : (
-                        <div className="flex flex-col items-center gap-1 text-xs font-medium text-muted-foreground">
-                          <span className="rounded-md bg-elevated px-2 py-1 uppercase">
-                            {asset.kind}
-                          </span>
-                          {asset.duration && (
-                            <span className="font-mono text-[11px]">{asset.duration.toFixed(1)}s</span>
-                          )}
-                        </div>
-                      )}
+                      <BucketMediaPreview asset={asset} />
                     </div>
                     <div className="flex flex-1 flex-col justify-between gap-2.5 border-t border-border p-3">
                       <div className="min-w-0">
@@ -350,12 +371,14 @@ export function ImageBankTab({
                           {asset.name}
                         </div>
                         <div className="mt-0.5 font-mono text-[10px] text-muted-foreground tabular-nums">
-                          {asset.width && asset.height ? `${asset.width}×${asset.height} · ` : ""}
-                          {formatBytes(asset.size)}
+                          {asset.kind.toUpperCase()}
+                          {asset.duration ? ` · ${asset.duration.toFixed(1)}s` : ""}
+                          {asset.width && asset.height ? ` · ${asset.width}×${asset.height}` : ""}
+                          {` · ${formatBytes(asset.size)}`}
                         </div>
                       </div>
                       <div className="flex flex-wrap items-center gap-1">
-                        {asset.kind === "image" && (
+                        {asset.kind === "image" ? (
                           <>
                             <button
                               type="button"
@@ -380,6 +403,39 @@ export function ImageBankTab({
                             >
                               <Eraser className="size-3.5" />
                             </button>
+                          </>
+                        ) : (
+                          <>
+                            {onUseMediaInVideo && (
+                              <button
+                                type="button"
+                                onClick={() => onUseMediaInVideo(asset)}
+                                className="flex h-7 flex-1 items-center justify-center gap-1 rounded-md bg-elevated px-2 text-[11px] font-semibold text-foreground hover:bg-brand hover:text-brand-foreground"
+                              >
+                                <Play className="size-3" />
+                                Video
+                              </button>
+                            )}
+                            {onOpenInVideoTools && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onOpenInVideoTools(
+                                    asset.id,
+                                    asset.kind === "video" ? "extract-audio" : "transcribe"
+                                  )
+                                }
+                                title="Procesar en Video Tools"
+                                className="flex h-7 items-center gap-1 rounded-md border border-border bg-elevated px-2 text-[11px] font-semibold text-foreground hover:border-brand/60"
+                              >
+                                {asset.kind === "video" ? (
+                                  <AudioLines className="size-3 text-brand" />
+                                ) : (
+                                  <Wand2 className="size-3 text-brand" />
+                                )}
+                                Tools
+                              </button>
+                            )}
                           </>
                         )}
                         <button
@@ -416,6 +472,7 @@ export function ImageBankTab({
               {(
                 [
                   ["todos", "Todo"],
+                  ["ecommerce", "E-commerce"],
                   ["noticias", "Noticias y TV"],
                   ["editorial", "Editorial"],
                 ] as const

@@ -222,3 +222,74 @@ input[type="range"].studio-slider::-moz-range-thumb {
   animation: spark-grain 0.32s steps(2, end) infinite;
 }
 
+/* Lumi companion gentle float & soft light sparkles */
+@keyframes lumi-float {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-6px); }
+}
+@keyframes lumi-float-excited {
+  0%, 100% { transform: translateY(0px) scale(1); }
+  30% { transform: translateY(-10px) scale(1.06); }
+  60% { transform: translateY(-3px) scale(0.98); }
+}
+@keyframes lumi-blink {
+  0%, 44%, 48%, 94%, 100% { transform: scaleY(1); }
+  46%, 96% { transform: scaleY(0.12); }
+}
+@keyframes lumi-sparkle-rise-1 {
+  0% { transform: translate(0px, 6px) scale(0.4); opacity: 0; }
+  25% { opacity: 0.72; }
+  75% { opacity: 0.45; }
+  100% { transform: translate(-10px, -22px) scale(1.05); opacity: 0; }
+}
+@keyframes lumi-sparkle-rise-2 {
+  0% { transform: translate(0px, 4px) scale(0.35); opacity: 0; }
+  30% { opacity: 0.85; }
+  80% { opacity: 0.35; }
+  100% { transform: translate(4px, -28px) scale(1.15); opacity: 0; }
+}
+@keyframes lumi-sparkle-rise-3 {
+  0% { transform: translate(0px, 5px) scale(0.45); opacity: 0; }
+  28% { opacity: 0.68; }
+  78% { opacity: 0.4; }
+  100% { transform: translate(12px, -20px) scale(0.95); opacity: 0; }
+}
+@keyframes lumi-halo-pulse {
+  0%, 100% { opacity: 0.42; transform: scale(0.94); }
+  50% { opacity: 0.78; transform: scale(1.08); }
+}
+@keyframes lumi-shadow {
+  0%, 100% { transform: scaleX(1); opacity: 0.28; }
+  50% { transform: scaleX(0.78); opacity: 0.16; }
+}
+
+.lumi-float {
+  animation: lumi-float 3.6s ease-in-out infinite;
+}
+.lumi-float-excited {
+  animation: lumi-float-excited 0.9s ease-in-out infinite;
+}
+.lumi-eye-blink {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: lumi-blink 5.2s ease-in-out infinite;
+}
+.lumi-spark-1 {
+  animation: lumi-sparkle-rise-1 3.4s ease-out infinite;
+}
+.lumi-spark-2 {
+  animation: lumi-sparkle-rise-2 2.9s ease-out 0.9s infinite;
+}
+.lumi-spark-3 {
+  animation: lumi-sparkle-rise-3 3.7s ease-out 1.7s infinite;
+}
+.lumi-halo {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: lumi-halo-pulse 2.8s ease-in-out infinite;
+}
+.lumi-shadow {
+  animation: lumi-shadow 3.6s ease-in-out infinite;
+}
+
+

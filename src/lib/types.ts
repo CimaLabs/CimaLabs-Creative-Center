@@ -26,13 +26,102 @@ export type EcosystemProject = {
   updatedAt: number;
 };
 
+export type ContentLabAspect = "9:16" | "1:1" | "16:9" | "4:5" | "1200x630";
+
+export type ContentLabVideoShot = {
+  index: number;
+  title: string;
+  duration: number;
+  caption: string;
+  visualPrompt: string;
+  cameraAction: string;
+  transition: TransitionType;
+  effect: SceneEffectType;
+  colorFilter: string;
+  overlay: SceneOverlayType;
+  soundCue: string;
+};
+
+export type ContentLabVideoJob = {
+  id: string;
+  prompt: string;
+  aspect: "9:16" | "1:1" | "16:9";
+  engineId: string;
+  engineLabel: string;
+  cameraPresetId: string;
+  stylePresetId: string;
+  duration: number;
+  motionIntensity: number;
+  audioMood: string;
+  seed: string;
+  referenceSrc?: string;
+  referenceName?: string;
+  ecosystemId?: string;
+  syncAllProjects?: boolean;
+  channel?: EcosystemChannelKey;
+  title: string;
+  hook: string;
+  masterPrompt: string;
+  negativePrompt: string;
+  lightingRecipe: string;
+  aspectNotes: {
+    vertical: string;
+    square: string;
+    horizontal: string;
+  };
+  shots: ContentLabVideoShot[];
+  palette: string[];
+  createdAt: number;
+};
+
+export type ContentLabImageVariant = {
+  id: string;
+  label: string;
+  headline: string;
+  subtitle: string;
+  cta: string;
+  caption: string;
+  altText: string;
+  slug: string;
+  imagePrompt: string;
+  negativePrompt: string;
+  cameraSpec: string;
+  lightingSpec: string;
+  composition: string;
+  palette: string[];
+};
+
+export type ContentLabImageJob = {
+  id: string;
+  prompt: string;
+  aspect: ContentLabAspect;
+  engineId: string;
+  engineLabel: string;
+  stylePresetId: string;
+  lensId: string;
+  lightingId: string;
+  seed: string;
+  referenceSrc?: string;
+  referenceName?: string;
+  ecosystemId?: string;
+  channel?: EcosystemChannelKey;
+  variants: ContentLabImageVariant[];
+  createdAt: number;
+};
+
 export type TemplateTag =
   | "noticias"
   | "curiosidades"
   | "trivias"
   | "blog"
   | "redes"
-  | "video";
+  | "video"
+  | "ecommerce"
+  | "producto-pagina"
+  | "producto-post"
+  | "producto-historia"
+  | "producto-web"
+  | "producto-review";
 
 export type LicensedAsset = {
   id: string;
@@ -44,6 +133,73 @@ export type LicensedAsset = {
   expiresAt: string;
   notes: string;
   createdAt: number;
+};
+
+export type UserTemplate = {
+  id: string;
+  name: string;
+  description: string;
+  category: ProjectCategory;
+  tag: TemplateTag;
+  formatLabel: string;
+  project: StudioProject;
+  createdAt: number;
+};
+
+export type ModelAngleKey =
+  | "front"
+  | "three-quarter-left"
+  | "three-quarter-right"
+  | "profile-left"
+  | "profile-right"
+  | "closeup"
+  | "full-body"
+  | "expression-smile"
+  | "expression-serious";
+
+export type ModelAngleSlot = {
+  key: ModelAngleKey;
+  label: string;
+  hint: string;
+  prompt: string;
+  imageSrc?: string;
+  notes?: string;
+};
+
+export type ModelSceneCard = {
+  id: string;
+  title: string;
+  wardrobe: string;
+  location: string;
+  lighting: string;
+  camera: string;
+  imagePrompt: string;
+  videoMotionPrompt: string;
+  imageSrc?: string;
+};
+
+export type VirtualModel = {
+  id: string;
+  name: string;
+  role: string;
+  gender: string;
+  ageRange: string;
+  origin: string;
+  faceDetails: string;
+  hairStyle: string;
+  eyes: string;
+  bodyType: string;
+  styleVibe: string;
+  anchorSignature: string;
+  seedHint: string;
+  consistencyNotes: string;
+  masterPrompt: string;
+  negativePrompt: string;
+  masterImageSrc?: string;
+  angles: ModelAngleSlot[];
+  scenes: ModelSceneCard[];
+  createdAt: number;
+  updatedAt: number;
 };
 
 export type ShapeKind =
@@ -186,6 +342,8 @@ export type BaseElement = {
   animationOut: AnimationType;
   animationDuration: number; // seconds
   shadow: ShadowStyle;
+  linkUrl?: string; // optional clickable destination link (http/https)
+  linkLabel?: string; // optional short label for the link
 };
 
 export type TextElement = BaseElement & {
@@ -288,6 +446,8 @@ export type StudioProject = {
   scenes: Scene[];
   audioTracks: AudioTrack[];
   thumbnail?: string; // small data URL snapshot
+  externalUrl?: string; // optional external link to published reel/video/post/image
+  externalLabel?: string; // optional short label
 };
 
 export type BrandKit = {
@@ -838,3 +998,36 @@ export function formatTimecode(seconds: number): string {
   const tenths = Math.floor((s - Math.floor(s)) * 10);
   return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}.${tenths}`;
 }
+
+export type GeminiVoiceId = "Kore" | "Puck" | "Charon" | "Fenrir" | "Zephyr";
+
+export type VoiceProfile = {
+  id: string;
+  name: string;
+  description: string;
+  category: "narracion" | "comercial" | "ugc" | "podcast" | "personaje";
+  baseVoice: GeminiVoiceId;
+  language: string;
+  stylePrompt: string;
+  speed: number; // 0.75..1.35
+  pitchSemitones: number; // -6..6
+  warmth: boolean;
+  isCustom?: boolean;
+  createdAt: number;
+};
+
+export type AudioAgent = {
+  id: string;
+  name: string;
+  role: string;
+  voiceId: string; // VoiceProfile.id
+  language: string;
+  firstMessage: string;
+  systemPrompt: string;
+  knowledgeBase: string;
+  temperatureNote: string;
+  isCustom?: boolean;
+  createdAt: number;
+  updatedAt: number;
+};
+

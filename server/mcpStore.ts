@@ -5,12 +5,16 @@ import type {
   EcosystemProject,
   LicensedAsset,
   StudioProject,
+  UserTemplate,
+  VirtualModel,
 } from "../src/lib/types";
 
 export type StudioStoreData = {
   projects: StudioProject[];
   ecosystems: EcosystemProject[];
   licensedAssets: LicensedAsset[];
+  userTemplates: UserTemplate[];
+  models: VirtualModel[];
   updatedAt: number;
 };
 
@@ -91,6 +95,8 @@ export async function readStudioStore(): Promise<StudioStoreData> {
       projects: Array.isArray(parsed.projects) ? parsed.projects : [],
       ecosystems: Array.isArray(parsed.ecosystems) ? parsed.ecosystems : [],
       licensedAssets: Array.isArray(parsed.licensedAssets) ? parsed.licensedAssets : [],
+      userTemplates: Array.isArray(parsed.userTemplates) ? parsed.userTemplates : [],
+      models: Array.isArray(parsed.models) ? parsed.models : [],
       updatedAt: typeof parsed.updatedAt === "number" ? parsed.updatedAt : Date.now(),
     };
   } catch {
@@ -98,6 +104,8 @@ export async function readStudioStore(): Promise<StudioStoreData> {
       projects: [],
       ecosystems: [],
       licensedAssets: [],
+      userTemplates: [],
+      models: [],
       updatedAt: 0,
     };
   }
@@ -109,6 +117,8 @@ export async function writeStudioStore(data: StudioStoreData): Promise<StudioSto
     projects: data.projects,
     ecosystems: data.ecosystems,
     licensedAssets: data.licensedAssets,
+    userTemplates: data.userTemplates || [],
+    models: data.models || [],
     updatedAt: Date.now(),
   };
   await fs.writeFile(STORE_PATH, JSON.stringify(next, null, 2), "utf-8");

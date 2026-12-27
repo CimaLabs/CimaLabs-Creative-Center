@@ -30,7 +30,7 @@ import type {
   VideoElement,
 } from "@/src/lib/types";
 
-type FxSubTab = "transitions" | "effects" | "captions" | "filters" | "overlays" | "pro";
+export type FxSubTab = "transitions" | "effects" | "captions" | "filters" | "overlays" | "pro";
 
 const SUB_TABS: { id: FxSubTab; label: string }[] = [
   { id: "transitions", label: "Transic." },
@@ -50,6 +50,7 @@ export function VideoStudioPanel({
   canvasHeight,
   selectedMedia,
   showSafeZone,
+  forcedSubTab,
   onToggleSafeZone,
   onUpdateScene,
   onApplyToAllScenes,
@@ -65,6 +66,7 @@ export function VideoStudioPanel({
   canvasHeight: number;
   selectedMedia: VideoElement | ImageElement | null;
   showSafeZone: boolean;
+  forcedSubTab?: FxSubTab;
   onToggleSafeZone: () => void;
   onUpdateScene: (patch: Partial<Scene>) => void;
   onApplyToAllScenes: (patch: Partial<Scene>, label: string) => void;
@@ -74,7 +76,8 @@ export function VideoStudioPanel({
   onPreviewTransition: () => void;
   onNotify: (msg: string) => void;
 }) {
-  const [subTab, setSubTab] = useState<FxSubTab>("transitions");
+  const [internalSubTab, setSubTab] = useState<FxSubTab>("transitions");
+  const subTab = forcedSubTab ?? internalSubTab;
   const [scriptText, setScriptText] = useState("");
   const [wordsPerChunk, setWordsPerChunk] = useState(3);
   const [selectedCaptionId, setSelectedCaptionId] = useState(VIRAL_CAPTION_PRESETS[0].id);
@@ -115,23 +118,25 @@ export function VideoStudioPanel({
 
   return (
     <div className="space-y-3">
-      {/* Compact sub-tab bar */}
-      <div className="grid grid-cols-3 gap-1 rounded-lg bg-elevated p-1">
-        {SUB_TABS.map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            onClick={() => setSubTab(t.id)}
-            className={`rounded-md py-1.5 text-[10px] font-semibold transition-colors ${
-              subTab === t.id
-                ? "bg-card text-foreground shadow-xs"
-                : "text-muted-foreground hover:text-foreground"
-            }`}
-          >
-            {t.label}
-          </button>
-        ))}
-      </div>
+      {/* Compact sub-tab bar (hidden when CapCut top bin already selects the category) */}
+      {!forcedSubTab && (
+        <div className="grid grid-cols-3 gap-1 rounded-lg bg-elevated p-1">
+          {SUB_TABS.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setSubTab(t.id)}
+              className={`rounded-md py-1.5 text-[10px] font-semibold transition-colors ${
+                subTab === t.id
+                  ? "bg-card text-foreground shadow-xs"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+      )}
 
       {/* 1. TRANSICIONES */}
       {subTab === "transitions" && (

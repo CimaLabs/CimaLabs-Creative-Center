@@ -1,25 +1,34 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { CoreChatBubble, type CoreChatContext } from "./components/CoreChatBubble";
+import { CoreChatBubble, type CompanionAction, type CoreChatContext } from "./components/CoreChatBubble";
 import { DashboardView, type DashboardTab } from "./components/DashboardView";
 import { EditorView } from "./components/EditorView";
 import {
   createStarterEcosystems,
+  createStarterModels,
   loadBrandKit,
   loadEcosystems,
   loadLicensedAssets,
+  loadModels,
   loadProjects,
   loadTheme,
+  loadUserTemplates,
   removeEcosystem,
   removeLicensedAsset,
+  removeModel,
   removeProject,
+  removeUserTemplate,
   saveBrandKit,
   saveEcosystems,
   saveLicensedAssets,
+  saveModels,
   saveProjects,
   saveTheme,
+  saveUserTemplates,
   upsertEcosystem,
   upsertLicensedAsset,
+  upsertModel,
   upsertProject,
+  upsertUserTemplate,
   type StudioTheme,
 } from "./lib/storage";
 import { createStarterProjects } from "./lib/templates";
@@ -32,6 +41,8 @@ import {
   type EcosystemProject,
   type LicensedAsset,
   type StudioProject,
+  type UserTemplate,
+  type VirtualModel,
 } from "./lib/types";
 
 export default function App() {
@@ -54,10 +65,24 @@ export default function App() {
   const [licensedAssets, setLicensedAssets] = useState<LicensedAsset[]>(() =>
     loadLicensedAssets()
   );
+  const [userTemplates, setUserTemplates] = useState<UserTemplate[]>(() =>
+    loadUserTemplates()
+  );
+  const [models, setModels] = useState<VirtualModel[]>(() => {
+    const saved = loadModels();
+    if (saved.length > 0) return saved;
+    const starters = createStarterModels();
+    saveModels(starters);
+    return starters;
+  });
 
   const [activeId, setActiveId] = useState<string | null>(null);
   const [dashboardTab, setDashboardTab] = useState<DashboardTab>("inicio");
   const [toast, setToast] = useState<string | null>(null);
+  const [pendingEditorCmd, setPendingEditorCmd] = useState<{
+    id: string;
+    action: CompanionAction;
+  } | null>(null);
 
   useEffect(() => {
     saveTheme(theme);
@@ -78,6 +103,8 @@ export default function App() {
       nextProjects: StudioProject[] = projects,
       nextEcosystems: EcosystemProject[] = ecosystems,
       nextLicensed: LicensedAsset[] = licensedAssets,
+      nextUserTemplates: UserTemplate[] = userTemplates,
+      nextModels: VirtualModel[] = models,
       silent = true
     ) => {
       try {
@@ -88,6 +115,8 @@ export default function App() {
             projects: nextProjects,
             ecosystems: nextEcosystems,
             licensedAssets: nextLicensed,
+            userTemplates: nextUserTemplates,
+            models: nextModels,
           }),
         });
         if (!silent && res.ok) notify("Estudio sincronizado hacia el servidor MCP.");
@@ -95,7 +124,7 @@ export default function App() {
         if (!silent) notify("No se pudo sincronizar con el servidor MCP.");
       }
     },
-    [projects, ecosystems, licensedAssets, notify]
+    [projects, ecosystems, licensedAssets, userTemplates, models, notify]
   );
 
   const pullFromMcpServer = useCallback(
@@ -107,10 +136,12 @@ export default function App() {
           projects?: StudioProject[];
           ecosystems?: EcosystemProject[];
           licensedAssets?: LicensedAsset[];
+          userTemplates?: UserTemplate[];
+          models?: VirtualModel[];
           updatedAt?: number;
         };
         if (remote.updatedAt === 0 && (projects.length > 0 || ecosystems.length > 0)) {
-          await pushToMcpServer(projects, ecosystems, licensedAssets, true);
+          await pushToMcpServer(projects, ecosystems, licensedAssets, userTemplates, models, true);
           return;
         }
         if (Array.isArray(remote.projects) && remote.projects.length > 0) {
@@ -125,12 +156,20 @@ export default function App() {
           saveLicensedAssets(remote.licensedAssets);
           setLicensedAssets(remote.licensedAssets);
         }
+        if (Array.isArray(remote.userTemplates)) {
+          saveUserTemplates(remote.userTemplates);
+          setUserTemplates(remote.userTemplates);
+        }
+        if (Array.isArray(remote.models) && remote.models.length > 0) {
+          saveModels(remote.models);
+          setModels(remote.models);
+        }
         if (!silent) notify("Cambios traídos desde el servidor MCP.");
       } catch {
         if (!silent) notify("No se pudo consultar el servidor MCP.");
       }
     },
-    [projects, ecosystems, licensedAssets, pushToMcpServer, notify]
+    [projects, ecosystems, licensedAssets, userTemplates, models, pushToMcpServer, notify]
   );
 
   // Initial sync seed on startup (populates server MCP store with starter projects if empty)
@@ -140,14 +179,14 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Debounced auto-push whenever projects, ecosystems, or licensedAssets change in UI
+  // Debounced auto-push whenever studio data changes in UI
   useEffect(() => {
     if (!mcpHydrated) return;
     const timer = window.setTimeout(() => {
-      void pushToMcpServer(projects, ecosystems, licensedAssets, true);
+      void pushToMcpServer(projects, ecosystems, licensedAssets, userTemplates, models, true);
     }, 900);
     return () => window.clearTimeout(timer);
-  }, [mcpHydrated, projects, ecosystems, licensedAssets, pushToMcpServer]);
+  }, [mcpHydrated, projects, ecosystems, licensedAssets, userTemplates, models, pushToMcpServer]);
 
   const handleSaveProject = useCallback((proj: StudioProject) => {
     setProjects(upsertProject(proj));
@@ -159,6 +198,20 @@ export default function App() {
     setDashboardTab(proj.category === "video" ? "video" : "design");
     setActiveId(proj.id);
   }, []);
+
+  const handleSyncProjectsBatch = useCallback(
+    (newItems: StudioProject[], message: string) => {
+      if (newItems.length === 0) return;
+      let latest = projects;
+      for (const item of newItems) {
+        latest = upsertProject(item);
+      }
+      setProjects(latest);
+      void pushToMcpServer(latest, ecosystems, licensedAssets, userTemplates, models, true);
+      notify(message);
+    },
+    [projects, ecosystems, licensedAssets, userTemplates, models, pushToMcpServer, notify]
+  );
 
   const handleCreateFromImage = useCallback(
     (
@@ -259,6 +312,30 @@ export default function App() {
     setLicensedAssets(removeLicensedAsset(id));
   }, []);
 
+  const handleSaveUserTemplate = useCallback((tpl: UserTemplate) => {
+    setUserTemplates(upsertUserTemplate(tpl));
+  }, []);
+
+  const handleDeleteUserTemplate = useCallback(
+    (id: string) => {
+      setUserTemplates(removeUserTemplate(id));
+      notify("Plantilla eliminada.");
+    },
+    [notify]
+  );
+
+  const handleSaveModel = useCallback((model: VirtualModel) => {
+    setModels(upsertModel(model));
+  }, []);
+
+  const handleDeleteModel = useCallback(
+    (id: string) => {
+      setModels(removeModel(id));
+      notify("Modelo eliminado de Model Studio.");
+    },
+    [notify]
+  );
+
   const handleBrandKitChange = useCallback((kit: BrandKit) => {
     setBrandKit(kit);
     saveBrandKit(kit);
@@ -267,6 +344,22 @@ export default function App() {
   const activeProject = activeId ? projects.find((p) => p.id === activeId) || null : null;
 
   const chatContext = useMemo<CoreChatContext>(() => {
+    const baseSnapshot = {
+      inEditor: Boolean(activeProject),
+      activeTab: dashboardTab,
+      activeProjectTitle: activeProject?.title ?? null,
+      activeProjectCategory: activeProject?.category ?? null,
+      activeProjectSize: activeProject ? `${activeProject.width}x${activeProject.height}` : null,
+      activeProjectScenes: activeProject?.scenes.length ?? 0,
+      counts: {
+        projects: projects.length,
+        ecosystems: ecosystems.length,
+        userTemplates: userTemplates.length,
+        licensedAssets: licensedAssets.length,
+        models: models.length,
+      },
+    };
+
     if (activeProject) {
       const isVideo = activeProject.category === "video";
       return {
@@ -275,21 +368,23 @@ export default function App() {
         shortLabel: isVideo ? "Video" : "Diseño",
         detail: `${activeProject.title} · ${activeProject.width}×${activeProject.height} (${activeProject.scenes.length} ${isVideo ? "esc." : "pág."})`,
         endpointHint: isVideo ? "/api/studio/video-assistant" : "/api/studio/design-assistant",
+        snapshot: baseSnapshot,
         suggestedPrompts: isVideo
           ? [
-              "Incluye en el banco de imágenes al Papa",
-              "Prepara callback de subtítulos para este reel",
-              "Sincroniza este video con TikTok y YouTube",
+              "Aplica filtro cine y grano de película",
+              "Agrega un subtítulo llamativo",
+              "¿Qué transición va mejor para un reel?",
             ]
           : [
-              "Incluye en el banco de imágenes a Álvaro Uribe",
-              "Optimiza esta portada para WebP y SEO",
-              "Adapta este diseño al resto de canales",
+              "Agrega un título llamativo en blanco",
+              "Dame ideas de paleta de color editorial",
+              "Crea un reel vertical nuevo de noticias",
             ],
       };
     }
 
-    switch (dashboardTab) {
+    const dashCtx: Omit<CoreChatContext, "snapshot"> = (() => {
+      switch (dashboardTab) {
       case "proyectos":
         return {
           id: "proyectos",
@@ -301,6 +396,19 @@ export default function App() {
             "Sincroniza el puente con Website, FB, IG, TikTok, YT y X",
             "Incluye en el banco de imágenes a Álvaro Uribe",
             "Envía estado de colas a mi CMS",
+          ],
+        };
+      case "archivos":
+        return {
+          id: "archivos",
+          sectionLabel: "Archivos y trabajos guardados",
+          shortLabel: "Archivos",
+          detail: `${projects.length} proyectos · ${userTemplates.length} plantillas · ${models.length} modelos`,
+          endpointHint: "/api/projects",
+          suggestedPrompts: [
+            "Llévame a Diseño para crear una imagen",
+            "Crea un reel vertical nuevo para TikTok",
+            "Llévame a Proyectos ecosistema",
           ],
         };
       case "plantillas":
@@ -319,13 +427,13 @@ export default function App() {
       case "banco":
         return {
           id: "banco",
-          sectionLabel: "Banco de imágenes",
-          shortLabel: "Banco",
-          detail: `Bucket · Banco · Licenciadas (${licensedAssets.length})`,
+          sectionLabel: "Biblioteca de Assets",
+          shortLabel: "Assets",
+          detail: `Mis Assets · Banco · Licenciadas (${licensedAssets.length})`,
           endpointHint: "/api/media-hub/licensed-search",
           suggestedPrompts: [
-            "Incluye en el banco de imágenes a Álvaro Uribe o el Papa",
-            "Busca fotos editoriales con licencia comercial",
+            "Incluye en la biblioteca de assets a Álvaro Uribe o el Papa",
+            "Llévame a Video Tools para extraer audio",
             "Actualiza el catálogo de licencias vigentes",
           ],
         };
@@ -342,17 +450,43 @@ export default function App() {
             "Optimiza imágenes pendientes para el blog",
           ],
         };
+      case "image-lab":
+        return {
+          id: "image-lab",
+          sectionLabel: "Image Lab · Estudio generativo",
+          shortLabel: "Image Lab",
+          detail: "Variantes visuales, plantillas y sync a ecosistemas",
+          endpointHint: "/api/ai/content-lab/image",
+          suggestedPrompts: [
+            "Dame ideas para una campaña dropshipping en 4:5",
+            "Crea una portada horizontal para mi blog",
+            "Llévame a Video Content Lab",
+          ],
+        };
       case "video":
         return {
           id: "video",
-          sectionLabel: "Reels y Video",
+          sectionLabel: "Video, Content Lab y Video Tools",
           shortLabel: "Video",
-          detail: `${projects.filter((p) => p.category === "video").length} proyectos de video`,
-          endpointHint: "/api/studio/video-queue",
+          detail: `${projects.filter((p) => p.category === "video").length} proyectos · Extracción FFmpeg y Transcripción`,
+          endpointHint: "/api/video-tools/transcribe",
           suggestedPrompts: [
-            "Incluye en el banco de imágenes al Papa",
-            "Envía este reel a la cola de subtitulado",
-            "Prepara clips verticales 9:16 para TikTok",
+            "Dame un gancho viral de 3 segundos para TikTok",
+            "Crea un reel vertical nuevo de noticias",
+            "Llévame a la Biblioteca de Assets",
+          ],
+        };
+      case "model-studio":
+        return {
+          id: "model-studio",
+          sectionLabel: "Model Studio",
+          shortLabel: "Models",
+          detail: `${models.length} modelos · flujo multi-ángulo e I2V`,
+          endpointHint: "/api/ai/model-dna",
+          suggestedPrompts: [
+            "Genera ADN y 9 ángulos para una nueva modelo",
+            "Prepara prompts de movimiento para un Reel",
+            "Exporta el Model Sheet al servidor MCP",
           ],
         };
       case "mcp":
@@ -383,7 +517,82 @@ export default function App() {
           ],
         };
     }
-  }, [activeProject, dashboardTab, ecosystems.length, licensedAssets.length, projects]);
+    })();
+
+    return {
+      ...dashCtx,
+      snapshot: baseSnapshot,
+    };
+  }, [activeProject, dashboardTab, ecosystems.length, licensedAssets.length, models.length, projects.length, userTemplates.length]);
+
+  const handleCompanionAction = useCallback(
+    (action: CompanionAction): string | void => {
+      if (action.type === "navigate" && action.tab) {
+        const validTabs: DashboardTab[] = [
+          "inicio", "proyectos", "archivos", "plantillas", "banco", "design", "image-lab", "video", "model-studio", "mcp",
+        ];
+        if (validTabs.includes(action.tab as DashboardTab)) {
+          setActiveId(null);
+          setDashboardTab(action.tab as DashboardTab);
+          return action.label || `Ir a ${action.tab}`;
+        }
+      }
+      if (action.type === "create_project") {
+        const cat =
+          action.category === "video" || action.category === "blog" || action.category === "redes"
+            ? action.category
+            : "redes";
+        const w = typeof action.width === "number" && action.width >= 200 ? Math.min(2400, Math.round(action.width)) : cat === "video" ? 1080 : cat === "blog" ? 1200 : 1080;
+        const h = typeof action.height === "number" && action.height >= 200 ? Math.min(2400, Math.round(action.height)) : cat === "video" ? 1920 : cat === "blog" ? 630 : 1080;
+        const now = Date.now();
+        const proj: StudioProject = {
+          id: newId(),
+          title: action.title?.trim() || (cat === "video" ? "Nuevo reel" : "Nuevo diseño"),
+          category: cat,
+          width: w,
+          height: h,
+          createdAt: now,
+          updatedAt: now,
+          scenes: [makeBlankScene({ kind: "solid", color: cat === "video" ? "#121318" : "#FFFFFF" }, cat === "video" ? 6 : 4)],
+          audioTracks: [],
+        };
+        handleCreateProject(proj);
+        notify(`Lumi creó "${proj.title}".`);
+        return `Creado: ${proj.title}`;
+      }
+      if (
+        activeId &&
+        (action.type === "add_text" ||
+          action.type === "add_shape" ||
+          action.type === "add_link_media" ||
+          action.type === "apply_video_fx")
+      ) {
+        setPendingEditorCmd({ id: newId(), action });
+        return action.label;
+      }
+      if (!activeId && action.type === "add_link_media" && action.url) {
+        const now = Date.now();
+        const proj: StudioProject = {
+          id: newId(),
+          title: action.label || "Recurso enlazado",
+          category: action.asKind === "image" ? "redes" : "video",
+          width: 1080,
+          height: action.asKind === "image" ? 1080 : 1920,
+          createdAt: now,
+          updatedAt: now,
+          scenes: [makeBlankScene({ kind: "solid", color: "#121318" }, 8)],
+          audioTracks: [],
+          externalUrl: action.url,
+          externalLabel: action.label,
+        };
+        handleCreateProject(proj);
+        setPendingEditorCmd({ id: newId(), action });
+        return action.label;
+      }
+      return action.label;
+    },
+    [activeId, handleCreateProject, notify]
+  );
 
   return (
     <div className="h-full w-full overflow-hidden">
@@ -396,8 +605,15 @@ export default function App() {
           onBrandKitChange={handleBrandKitChange}
           onToggleTheme={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
           onSaveProject={handleSaveProject}
+          onSaveAsTemplate={handleSaveUserTemplate}
+          pendingCommand={pendingEditorCmd}
+          onCommandConsumed={() => setPendingEditorCmd(null)}
           onBack={() => {
             setDashboardTab(activeProject.category === "video" ? "video" : "design");
+            setActiveId(null);
+          }}
+          onOpenAssetsLibrary={() => {
+            setDashboardTab("banco");
             setActiveId(null);
           }}
           onNotify={notify}
@@ -407,12 +623,16 @@ export default function App() {
           projects={projects}
           ecosystems={ecosystems}
           licensedAssets={licensedAssets}
+          userTemplates={userTemplates}
+          models={models}
           activeTab={dashboardTab}
           onTabChange={setDashboardTab}
           theme={theme}
           onToggleTheme={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
           onOpenProject={handleOpenProject}
           onCreateProject={handleCreateProject}
+          onUpdateProject={handleSaveProject}
+          onSyncProjectsBatch={handleSyncProjectsBatch}
           onCreateFromImage={handleCreateFromImage}
           onDuplicateProject={handleDuplicateProject}
           onDeleteProject={handleDeleteProject}
@@ -420,17 +640,27 @@ export default function App() {
             handleCreateProject(proj);
             notify("Proyecto importado correctamente.");
           }}
+          onSaveUserTemplate={handleSaveUserTemplate}
+          onDeleteUserTemplate={handleDeleteUserTemplate}
+          onSaveModel={handleSaveModel}
+          onDeleteModel={handleDeleteModel}
           onSaveEcosystem={handleSaveEcosystem}
           onDeleteEcosystem={handleDeleteEcosystem}
           onSaveLicensed={handleSaveLicensed}
           onDeleteLicensed={handleDeleteLicensed}
           onPullFromMcp={() => pullFromMcpServer(false)}
-          onPushToMcp={() => pushToMcpServer(projects, ecosystems, licensedAssets, false)}
+          onPushToMcp={() =>
+            pushToMcpServer(projects, ecosystems, licensedAssets, userTemplates, models, false)
+          }
           onNotify={notify}
         />
       )}
 
-      <CoreChatBubble context={chatContext} onNotify={notify} />
+      <CoreChatBubble
+        context={chatContext}
+        onExecuteAction={handleCompanionAction}
+        onNotify={notify}
+      />
 
       {toast && (
         <div

@@ -220,13 +220,19 @@ export const MCP_TOOLS: McpToolDef[] = [
   {
     name: "list_templates",
     group: "plantillas",
-    description: "Lista todas las plantillas reutilizables disponibles (noticias, curiosidades, trivias, blog, redes, video).",
+    description: "Lista todas las plantillas reutilizables disponibles (incluye las guardadas por el usuario).",
     inputSchema: {
       type: "object",
       properties: {
         tag: { type: "string", enum: ["noticias", "curiosidades", "trivias", "blog", "redes", "video"] },
       },
     },
+  },
+  {
+    name: "list_models",
+    group: "plantillas",
+    description: "Lista todos los modelos virtuales creados en Model Studio con sus prompts, ángulos y escenas I2V.",
+    inputSchema: { type: "object", properties: {} },
   },
   {
     name: "get_template",
@@ -671,11 +677,37 @@ export async function executeMcpTool(
 
       case "list_templates": {
         const tag = typeof args.tag === "string" ? args.tag : null;
-        const list = tag
+        const store = await readStudioStore();
+        const builtin = tag
           ? MCP_TEMPLATES.filter((t) => t.tags.includes(tag as never))
           : MCP_TEMPLATES;
-        result = { count: list.length, templates: list };
-        summary = `${list.length} plantillas listadas`;
+        const custom = tag
+          ? store.userTemplates.filter((t) => t.tag === tag)
+          : store.userTemplates;
+        result = {
+          count: builtin.length + custom.length,
+          templates: builtin,
+          userTemplates: custom.map((u) => ({
+            id: u.id,
+            name: u.name,
+            tag: u.tag,
+            category: u.category,
+            formatLabel: u.formatLabel,
+            description: u.description,
+            createdAt: u.createdAt,
+          })),
+        };
+        summary = `${builtin.length + custom.length} plantillas listadas`;
+        break;
+      }
+
+      case "list_models": {
+        const store = await readStudioStore();
+        result = {
+          count: store.models.length,
+          models: store.models,
+        };
+        summary = `${store.models.length} modelos de Model Studio listados`;
         break;
       }
 
@@ -1249,12 +1281,18 @@ export function createMcpRouter(): express.Router {
       projects: StudioProject[];
       ecosystems: EcosystemProject[];
       licensedAssets: LicensedAsset[];
+      userTemplates: unknown[];
+      models: unknown[];
     }>;
     const current = await readStudioStore();
     const next = await writeStudioStore({
       projects: Array.isArray(body.projects) ? body.projects : current.projects,
       ecosystems: Array.isArray(body.ecosystems) ? body.ecosystems : current.ecosystems,
       licensedAssets: Array.isArray(body.licensedAssets) ? body.licensedAssets : current.licensedAssets,
+      userTemplates: Array.isArray(body.userTemplates)
+        ? (body.userTemplates as typeof current.userTemplates)
+        : current.userTemplates,
+      models: Array.isArray(body.models) ? (body.models as typeof current.models) : current.models,
       updatedAt: Date.now(),
     });
     res.json({ ok: true, updatedAt: next.updatedAt });

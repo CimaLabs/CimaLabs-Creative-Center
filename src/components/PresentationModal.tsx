@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ChevronLeft,
   ChevronRight,
+  ExternalLink,
   Maximize2,
   Minimize2,
   Pause,
@@ -11,8 +12,9 @@ import {
   VolumeX,
   X,
 } from "lucide-react";
-import { ResolvedImage, useResolvedMedia } from "./MediaTag";
+import { LinkedVideoSurface, ResolvedImage, useResolvedMedia } from "./MediaTag";
 import { SceneOverlayLayer } from "./SceneOverlayLayer";
+import { isDirectVideoSrc, sanitizeExternalUrl } from "@/src/lib/links";
 import { getElementAnimState } from "@/src/lib/renderer";
 import { resolveMediaUrl } from "@/src/lib/storage";
 import { computeTransitionVisual, getColorFilterCss } from "@/src/lib/videoFx";
@@ -166,6 +168,10 @@ function PresentVideo({
   }, [url, isPlaying, mutedGlobal, localTime, el.mediaStart, el.startTime, el.speed, el.muted, el.volume]);
 
   if (!url) return null;
+  if (!isDirectVideoSrc(el.src)) {
+    return <LinkedVideoSurface src={el.src} name={el.name} interactive />;
+  }
+
   return (
     <video
       ref={ref}
@@ -297,6 +303,23 @@ function SlideContent({
                   />
                 </div>
               )}
+
+              {el.linkUrl && (() => {
+                const safeHref = sanitizeExternalUrl(el.linkUrl);
+                if (!safeHref) return null;
+                return (
+                  <a
+                    href={safeHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title={`Abrir enlace: ${safeHref}`}
+                    className="absolute right-2 bottom-2 z-20 inline-flex items-center gap-1.5 rounded-full bg-black/75 px-3 py-1.5 text-sm font-semibold text-white shadow-lg backdrop-blur-sm transition-transform hover:scale-105 hover:bg-brand"
+                  >
+                    <ExternalLink className="size-3.5" />
+                    <span>{el.linkLabel || "Abrir enlace"}</span>
+                  </a>
+                );
+              })()}
 
               {el.type === "text" && (
                 <div
